@@ -6,3 +6,4 @@ obj/
 tests/Server.Tests/packages/
 tests/Client.Tests/packages/
 dsh/
+.scratch/watchdog.log
