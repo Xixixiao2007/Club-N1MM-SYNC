@@ -69,5 +69,5 @@ public static class Schema
         CREATE INDEX IF NOT EXISTS idx_packages_kind ON packages (kind, state);
         """;
 
-    public static void Apply(SqliteDatabase database) => database.Execute(Ddl);
+    public static void Apply(ISqliteEngine database) => database.ExecuteScript(Ddl);
 }

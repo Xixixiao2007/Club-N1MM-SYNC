@@ -5,9 +5,9 @@ namespace ClubN1MM.Server.Data;
 /// <summary>审计事件（SPEC §3.1 / §6：上传、发布、撤回、切推荐版、发邀请码、撤设备都要落）。</summary>
 public sealed class AuditRepository
 {
-    private readonly SqliteDatabase _database;
+    private readonly ISqliteEngine _database;
 
-    public AuditRepository(SqliteDatabase database) => _database = database;
+    public AuditRepository(ISqliteEngine database) => _database = database;
 
     public void Append(Guid? deviceId, string action, string payload, DateTimeOffset now) =>
         _database.Execute(

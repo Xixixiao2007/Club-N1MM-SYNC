@@ -29,7 +29,7 @@ public static class PackageEndpoints
         SettingsRepository settings,
         BlobStore blobs,
         AuditRepository audit,
-        SqliteDatabase database,
+        ISqliteEngine database,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {

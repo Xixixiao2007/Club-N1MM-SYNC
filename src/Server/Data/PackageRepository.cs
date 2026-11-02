@@ -17,9 +17,9 @@ public sealed record Package(
 
 public sealed class PackageRepository
 {
-    private readonly SqliteDatabase _database;
+    private readonly ISqliteEngine _database;
 
-    public PackageRepository(SqliteDatabase database) => _database = database;
+    public PackageRepository(ISqliteEngine database) => _database = database;
 
     public Package Insert(
         PackageKind kind,

@@ -29,7 +29,7 @@ public static class EnrollEndpoints
         InviteRepository invites,
         DeviceRepository devices,
         AuditRepository audit,
-        SqliteDatabase database,
+        ISqliteEngine database,
         TimeProvider clock)
     {
         if (string.IsNullOrWhiteSpace(request.InviteCode))

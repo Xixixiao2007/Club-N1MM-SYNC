@@ -14,9 +14,9 @@ public sealed class SettingsRepository
     /// </summary>
     public const string WeekendFreezeEnabledKey = "weekend_freeze_enabled";
 
-    private readonly SqliteDatabase _database;
+    private readonly ISqliteEngine _database;
 
-    public SettingsRepository(SqliteDatabase database) => _database = database;
+    public SettingsRepository(ISqliteEngine database) => _database = database;
 
     public bool UploadsEnabled => GetBool(UploadsEnabledKey, defaultValue: true);
 

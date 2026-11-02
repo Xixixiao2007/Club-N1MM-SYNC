@@ -21,9 +21,9 @@ public sealed class DeviceRepository
 {
     public const string Table = "devices";
 
-    private readonly SqliteDatabase _database;
+    private readonly ISqliteEngine _database;
 
-    public DeviceRepository(SqliteDatabase database) => _database = database;
+    public DeviceRepository(ISqliteEngine database) => _database = database;
 
     public Device Insert(string name, DeviceRole role, bool canUpload, string tokenHash, DateTimeOffset now)
     {

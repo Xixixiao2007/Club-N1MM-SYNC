@@ -19,9 +19,9 @@ public sealed record Invite(
 
 public sealed class InviteRepository
 {
-    private readonly SqliteDatabase _database;
+    private readonly ISqliteEngine _database;
 
-    public InviteRepository(SqliteDatabase database) => _database = database;
+    public InviteRepository(ISqliteEngine database) => _database = database;
 
     public void Insert(string codeHash, DeviceRole role, bool canUpload, DateTimeOffset now, DateTimeOffset expiresAt) =>
         _database.Execute(
