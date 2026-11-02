@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>ClubN1MM.Server</RootNamespace>
+    <AssemblyName>ClubN1MM.Server</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Shared\ClubN1MM.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,6 @@
+﻿bin/
+obj/
+*.user
+.scratch/vendor/
+.scratch/evidence/*.log
+tests/Server.Tests/packages/

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>ClubN1MM.Server.Tests</RootNamespace>
+    <AssemblyName>Server.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <!--
+      测试宿主是**纯 in-process 的普通可执行程序**（TestRunner.Main 反射跑测试），
+      不通过 vstest.console / testhost / MSBuild 去跑，因此不是 MSBuild 意义上的测试工程。
+      运行方式：dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll
+    -->
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <!--
+    本机 nuget.org 不可达（见 .scratch/plans/T2.md §0），改用机器上自带的
+    Visual Studio 离线包源；xUnit 不在该源内，故特性/断言库用 MSTest 3.1.1。
+    只引用 TestFramework：断言与 [TestClass]/[TestMethod] 特性足够，不需要任何适配器。
+  -->
+  <PropertyGroup>
+    <RestoreSources>C:\Program Files (x86)\Microsoft SDKs\NuGetPackages</RestoreSources>
+    <!-- 沙箱只允许写工作区，全局包目录 ~/.nuget/packages 不可写，因此把还原目录放进本工程内 -->
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)packages</RestorePackagesPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);packages\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="packages\**" />
+    <None Remove="packages\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest.TestFramework" Version="3.1.1" />
+  </ItemGroup>
+
+  <!-- 集成测试在进程内起真 Kestrel，因此需要 ASP.NET Core 框架引用 -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Server\ClubN1MM.Server.csproj" />
+    <ProjectReference Include="..\..\src\Shared\ClubN1MM.Shared.csproj" />
+  </ItemGroup>
+
+</Project>
