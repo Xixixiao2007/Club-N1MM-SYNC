@@ -29,9 +29,14 @@
 
 ## 验证命令
 
+> ⚠ 本机 `dotnet test` 不可用；`dotnet build` 必须带 `-m:1`（见 `.scratch/issues/I1-test-host-recursion.md`）。
+
 ```powershell
-dotnet test tests/Server.Tests/Server.Tests.csproj --filter "FullyQualifiedName~Data"
+dotnet build src/Server/ClubN1MM.Server.csproj -m:1
+dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll
 ```
+
+基线下限：服务端 **30** 条必须仍全绿且断言不改，新增 Data 用例叠加。
 
 ## 待决策
 

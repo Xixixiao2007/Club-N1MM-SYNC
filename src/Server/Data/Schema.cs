@@ -65,6 +65,21 @@ public static class Schema
             payload       TEXT NOT NULL
         );
 
+        -- T8（D17）：服务端自行抓取的两份数据的当前状态。name = "cty" / "scp"。
+        -- etag 是 MASTER.SCP 的零成本变更探测依据（R1 实测 ETag == sha256）；
+        -- 上游不给 ETag 时由 sha256 合成一个强校验器写在这里（见 DataPackageService）。
+        CREATE TABLE IF NOT EXISTS data_sources (
+            name          TEXT PRIMARY KEY,
+            url           TEXT NOT NULL,
+            etag          TEXT NOT NULL,
+            sha256        TEXT NOT NULL,
+            version       TEXT NOT NULL,
+            size          INTEGER NOT NULL,
+            filename      TEXT NOT NULL,
+            fetched_at    TEXT NULL,
+            checked_at    TEXT NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_audit_events_at ON audit_events (at DESC);
         CREATE INDEX IF NOT EXISTS idx_packages_kind ON packages (kind, state);
         """;
