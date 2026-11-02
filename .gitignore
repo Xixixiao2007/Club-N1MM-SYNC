@@ -4,3 +4,4 @@ obj/
 .scratch/vendor/
 .scratch/evidence/*.log
 tests/Server.Tests/packages/
+tests/Client.Tests/packages/

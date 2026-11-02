@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    T3 客户端（D15：.NET 8 + WinForms）。TargetFramework 覆盖 Directory.Build.props 的 net8.0，
+    因为 WinForms 与 DPAPI/注册表读版本都只在 Windows 上成立。
+    本工程**零 NuGet 包依赖**：WinForms 与 Registry 来自 Windows Desktop 共享框架，
+    JSON 用 System.Text.Json（in-box），DPAPI 走 crypt32.dll P/Invoke（离线拿不到
+    System.Security.Cryptography.ProtectedData 包，见 .scratch/plans/T3.md §1）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>ClubN1MM.Client</RootNamespace>
+    <AssemblyName>ClubN1MM.Client</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <!-- AC2 的 FileVersion 真测需要版本资源；同时让第一次官方版与包内版本可比 -->
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <!--
+    本机 nuget.org 不可达，且沙箱只允许写工作区：把还原目录与包源都钉在工作区内（同 T2 做法）。
+    本工程当前无 PackageReference，这两项是给未来引用留的一致设置，不影响离线构建。
+  -->
+  <PropertyGroup>
+    <RestoreSources>C:\Program Files (x86)\Microsoft SDKs\NuGetPackages</RestoreSources>
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)packages</RestorePackagesPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);packages\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="packages\**" />
+    <None Remove="packages\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Shared\ClubN1MM.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

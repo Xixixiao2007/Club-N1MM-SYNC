@@ -1,0 +1,3 @@
+# 离线还原目录（RestorePackagesPath 指向本工程内，见 ClubN1MM.Client.csproj）。
+# 本工程当前零 PackageReference，此目录通常不会出现；写上防止将来引入包时被误提交。
+packages/

@@ -19,9 +19,19 @@
 
 ## 验证命令
 
+> ⚠ 本机 `dotnet test` **不可用**（vstest testhost 启动即崩：`Win32Exception 5`），
+> 且默认多进程 `dotnet build` 会**死锁**（只输出"生成失败 0 警告 0 错误"、退出码 1）。
+> 这两条已由 T2 实测确认，见 `.scratch/issues/I1-test-host-recursion.md`。
+
 ```powershell
-dotnet test tests/Client.Tests/Client.Tests.csproj --filter "FullyQualifiedName~Version|FullyQualifiedName~Enroll"
+dotnet build ClubN1MM.sln -m:1
+dotnet tests/Client.Tests/bin/Debug/net8.0/Client.Tests.dll
 ```
+
+- 测试宿主必须与 `tests/Server.Tests/TestRunner.cs` **同构**：纯 in-process 反射 runner，
+  自己计数、自己返回非零退出码，**禁止**调用 dotnet/msbuild/vstest。
+- 离线环境依赖：可用 `C:\Program Files (x86)\Microsoft SDKs\NuGetPackages`（含 MSTest.TestFramework 3.1.1，**无 xUnit**）；
+  `RestorePackagesPath` 需指向工作区内可写目录。
 
 **测试分层**：L2（单模块）。
 

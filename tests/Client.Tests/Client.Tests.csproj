@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    测试宿主与 tests/Server.Tests 同构：**纯 in-process 反射 runner** 的普通可执行程序。
+    运行方式：dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
+    绝不调用 dotnet / msbuild / vstest（本机 vstest testhost 启动即崩 Win32Exception 5，
+    见 .scratch/issues/I1-test-host-recursion.md）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RootNamespace>ClubN1MM.Client.Tests</RootNamespace>
+    <AssemblyName>Client.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!--
+      AC2 的「exe FileVersion 回退」用**本测试程序集自己的版本资源**做真测
+      （FileVersionInfo 读的是真 Win32 版本资源，不是 mock），
+      所以这里把版本号钉成 AC4 的样例值 1.0.10715。
+    -->
+    <Version>1.0.10715</Version>
+  </PropertyGroup>
+
+  <!-- 离线依赖：nuget.org 不可达，用机器自带离线源；还原目录必须落在工作区内（沙箱只许写工作区） -->
+  <PropertyGroup>
+    <RestoreSources>C:\Program Files (x86)\Microsoft SDKs\NuGetPackages</RestoreSources>
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)packages</RestorePackagesPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);packages\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="packages\**" />
+    <None Remove="packages\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 只要断言与 [TestClass]/[TestMethod] 特性；不要任何 vstest 适配器 -->
+    <PackageReference Include="MSTest.TestFramework" Version="3.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Client\ClubN1MM.Client.csproj" />
+    <ProjectReference Include="..\..\src\Shared\ClubN1MM.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

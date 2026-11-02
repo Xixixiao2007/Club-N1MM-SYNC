@@ -1,0 +1,4 @@
+# 离线还原目录：RestorePackagesPath 指向 tests/Client.Tests/packages
+# （nuget.org 不可达，用机器离线源；沙箱只许写工作区，故还原目录落在工程内）。
+# 根 .gitignore 只排除了 tests/Server.Tests/packages/，本目录需自行排除，否则会把包二进制提交进仓库。
+packages/

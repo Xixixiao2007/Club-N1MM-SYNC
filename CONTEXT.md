@@ -157,6 +157,12 @@ N1MM Logger+ 的官方自动更新服务在中国大陆不可用。俱乐部希�
   - 否决：A 四个全管（无授权分发）、C/D 全不管（丢分风险留着）。
   - 推论：数据包「三类包」中，`data` 只包含两份文件；Call History / UDC 归入客户端提示，不进服务端存储。
 
+- **D18 服务器系统未定 → SQLite 访问必须抽象（Q24 选 C）**
+  - 现状：T2 直接 P/Invoke Windows 自带 `winsqlite3.dll`（因本机离线拿不到 `Microsoft.Data.Sqlite`），**代码 Windows-only**。
+  - 决定：把 SQLite 访问抽到接口后面，Windows 走 P/Invoke、Linux 走托管实现（运行时探测），**现在换成本极低，越晚越贵**。
+  - 否决：A 绑死 Windows、B 直接换库（离线拿不到包）、D 用个人电脑当服务器。
+  - 票据：`tickets/T9-sqlite-abstraction.md`。
+
 ## 词汇表（Glossary）
 
 - **推荐版**：管理员显式钉住、客户端必须对齐的程序版本（D4）。不是"最新版"。
