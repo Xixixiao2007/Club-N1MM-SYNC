@@ -19,16 +19,29 @@
 
 ## 验证命令
 
+> ⚠ 本机 `dotnet test` 不可用；`dotnet build` 必须带 `-m:1`（见 `.scratch/issues/I1-test-host-recursion.md`）。
+
 ```powershell
-dotnet test tests/Client.Tests/Client.Tests.csproj --filter "FullyQualifiedName~Installer"
+dotnet build src/Client/ClubN1MM.Client.csproj -m:1
+dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 ```
-真机路径（**人工**，留命令与退出码到 `.scratch/evidence/T4.md`）：
+
+**自动化测试必须用「假安装器」**（一个只写标记文件的小 exe），禁止在单测里调真 N1MM 安装包。
+
+**真机路径（人工一次，留命令与退出码到 `.scratch/evidence/T4.md`）**：
+
 ```powershell
 Start-Process -FilePath '<缓存中的安装包>' -ArgumentList '/S' -PassThru -Wait
 ```
 
-**测试分层**：L1（单测覆盖校验/幂等）+ 人工真机安装一次。
+⚠ **真机只许用 `.scratch/vendor/N1MM-Logger-Update-1.0.11469.exe`**（与本机已装版本相同，装完版本不变）。
+**禁止用 `1.0.11364`** —— 那是降级，D12 要求降级必须人工确认。
 
-## 依赖事实
+**测试分层**：L1（单测覆盖校验/幂等/退出码谎报）+ 人工真机安装一次。
 
-`/S` 是否有效由 T1 结论决定；若 T1 判定"必须走 UAC"，本票的安装分支改为 `ShellExecute runas`。
+## 依赖事实（T1 已实测，直接采用）
+
+- `/S` **有效**：完整包退出码 0、约 14 秒
+- ⚠ **退出码会骗人**：更新包返回 `1223(ERROR_CANCELLED)` 却**安装成功**
+  → **唯一成功判据 = 安装后重读版本 == 包内版本**；退出码只记录，不得据此回滚
+- 本机 UAC 已禁用，提权无弹窗
