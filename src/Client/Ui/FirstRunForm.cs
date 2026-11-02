@@ -16,6 +16,9 @@ public sealed class FirstRunForm : Form
     private readonly Button _submitButton = new();
     private readonly Label _statusLabel = new();
 
+    /// <summary>「管理」入口（T10）。非管理员为 <c>null</c> —— 控件压根没创建（AC2 选"不创建"）。</summary>
+    private readonly Button? _adminButton;
+
     public FirstRunForm(FirstRunController controller, ClientSettingsStore store)
     {
         ArgumentNullException.ThrowIfNull(controller);
@@ -55,6 +58,18 @@ public sealed class FirstRunForm : Form
         _submitButton.Width = 140;
         _submitButton.Click += OnSubmitClicked;
 
+        // 按钮行：提交按钮 + （仅管理员才有）「管理」入口。用 FlowLayoutPanel 而不是固定单元格，
+        // 这样非管理员根本不会多出一格空白 —— 入口不存在时这一行跟原来长得一模一样。
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+        };
+        actions.Controls.Add(_submitButton);
+
         _statusLabel.Dock = DockStyle.Fill;
         _statusLabel.AutoSize = false;
         _statusLabel.Text = "填写服务器地址与邀请码后点击「加入俱乐部」。";
@@ -63,7 +78,7 @@ public sealed class FirstRunForm : Form
         layout.Controls.Add(_serverUrlBox, 1, 0);
         layout.Controls.Add(MakeLabel("邀请码"), 0, 1);
         layout.Controls.Add(_inviteCodeBox, 1, 1);
-        layout.Controls.Add(_submitButton, 1, 2);
+        layout.Controls.Add(actions, 1, 2);
         layout.Controls.Add(_statusLabel, 0, 3);
         layout.SetColumnSpan(_statusLabel, 2);
 
@@ -78,6 +93,13 @@ public sealed class FirstRunForm : Form
                 $"本机已加入（设备 {existing.DeviceId}，角色 {existing.Role}）。" +
                 "如需重新加入，请填写新的邀请码后再次提交。";
         }
+
+        // 「管理」入口（T10 / Q26 选 A）。是"有没有"由 AdminPanelPolicy 一处决定，
+        // 非管理员这里拿到 null：控件不创建，不是 Visible=false（AC2）。
+        _adminButton = AdminEntryPresenter.Attach(
+            actions,
+            AdminEntry.ForStore(existing, store),
+            panel => panel.Show(this));
     }
 
     protected override void Dispose(bool disposing)
@@ -88,6 +110,7 @@ public sealed class FirstRunForm : Form
             _inviteCodeBox.Dispose();
             _submitButton.Dispose();
             _statusLabel.Dispose();
+            _adminButton?.Dispose();
         }
 
         base.Dispose(disposing);
