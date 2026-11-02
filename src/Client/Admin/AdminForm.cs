@@ -37,7 +37,7 @@ public sealed class AdminForm : Form
     private readonly ComboBox _roleBox = new();
     private readonly CheckBox _canUploadBox = new() { Text = "允许该设备上传包（can_upload）", AutoSize = true };
     private readonly NumericUpDown _ttlBox = new() { Minimum = 1, Maximum = 60 * 24 * 30, Value = 60, Width = 80 };
-    private readonly TextBox _inviteCodeBox = new() { ReadOnly = true, Dock = DockStyle.Fill };
+    private readonly TextBox _inviteCodeBox = new() { ReadOnly = true, Dock = DockStyle.Fill, Multiline = true };
 
     // 设置页
     private readonly CheckBox _weekendBox = new() { Text = "全球周末自动冻结（D13：UTC 周五 10:00 → 周一 12:00）", AutoSize = true };
