@@ -6,8 +6,8 @@ using ClubN1MM.Shared;
 namespace ClubN1MM.Server.Endpoints;
 
 /// <summary>
-/// 管理员端点（SPEC §2：切推荐版 / 设冻结 / 发邀请码 / 撤回包 —— 全部服务端判权）。
-/// 本票只做 T2 需要的那些；撤设备与设备列表属 T7（见 .scratch/plans/T2.md §4）。
+/// 管理员端点（SPEC §2：切推荐版 / 设冻结 / 发邀请码 / 撤回包 / 设备列表与撤销 —— 全部服务端判权）。
+/// T2 建了上传后的发布/钉版/邀请/审计；T7 补齐设备列表与撤销、设置与包列表回显、冻结窗口。
 /// </summary>
 public static class AdminEndpoints
 {
@@ -17,13 +17,31 @@ public static class AdminEndpoints
     public const string PublishAuditAction = "package.publish";
     public const string ArchiveAuditAction = "package.archive";
 
+    /// <summary>撤销单台设备（D11：删设备 = 回收该机的上传权与管理权）。</summary>
+    public const string DeviceRevokeAuditAction = "device.revoke";
+
+    /// <summary>冻结窗口整体替换（D13 / SPEC §4 <c>POST /admin/freeze</c>）。</summary>
+    public const string FreezeAuditAction = "settings.freeze";
+
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/admin/pin", Pin).AddEndpointFilter<RequireAdminFilter>();
         app.MapPost("/api/admin/settings", UpdateSettings).AddEndpointFilter<RequireAdminFilter>();
+        app.MapGet("/api/admin/settings", GetSettings).AddEndpointFilter<RequireAdminFilter>();
         app.MapPost("/api/admin/invites", CreateInvite).AddEndpointFilter<RequireAdminFilter>();
         app.MapPost("/api/admin/packages/{id:guid}/state", ChangePackageState).AddEndpointFilter<RequireAdminFilter>();
         app.MapGet("/api/admin/audit", ListAudit).AddEndpointFilter<RequireAdminFilter>();
+
+        // T7：面板要"先看有哪些包，再挑一个发布/钉版"，因此补一个只读列表（T2 只有下载与按 id 查）
+        app.MapGet("/api/admin/packages", ListPackages).AddEndpointFilter<RequireAdminFilter>();
+
+        // T7：设备列表 + 撤销单台（DROP 该机令牌 = 收回权限，D11）
+        app.MapGet("/api/admin/devices", ListDevices).AddEndpointFilter<RequireAdminFilter>();
+        app.MapDelete("/api/admin/devices/{id:guid}", RevokeDevice).AddEndpointFilter<RequireAdminFilter>();
+
+        // T7：冻结窗口。路由从这里挂出去，避免改动 ServerApp 的装配点。
+        app.MapAdminFreezeEndpoints();
+
         return app;
     }
 
@@ -179,4 +197,118 @@ public static class AdminEndpoints
 
     private static IResult ListAudit(int? limit, AuditRepository audit) =>
         Results.Ok(audit.List(limit ?? 100));
+
+    /// <summary>回显当前开关（面板打开时要显示"现在是什么"，不能只靠上一次写入的响应）。</summary>
+    private static IResult GetSettings(SettingsRepository settings) =>
+        Results.Ok(new SettingsResponse(settings.UploadsEnabled, settings.WeekendFreezeEnabled));
+
+    /// <summary>包列表，供面板挑选要发布 / 撤回 / 钉推荐版的条目。省略 kind 即全部。</summary>
+    private static IResult ListPackages(string? kind, PackageRepository packages)
+    {
+        IEnumerable<Package> selected;
+        if (string.IsNullOrWhiteSpace(kind))
+        {
+            selected = packages.ListAll();
+        }
+        else if (PackageEndpoints.TryParseKind(kind, out var parsed))
+        {
+            selected = packages.ListByKind(parsed);
+        }
+        else
+        {
+            return Results.BadRequest(new { error = "kind 必须是 program / data / config" });
+        }
+
+        return Results.Ok(selected.Select(ToItem).ToList());
+    }
+
+    private static IResult ListDevices(DeviceRepository devices) =>
+        Results.Ok(devices.List().Select(ToItem).ToList());
+
+    /// <summary>
+    /// 撤销单台设备。撤销后该机既有令牌在 <c>RequireDeviceFilter</c>/<c>RequireAdminFilter</c>
+    /// 处一律 401（不是 403：令牌已不属于任何有效设备，D11）。
+    /// 重复撤销幂等（已撤销的设备再撤一次仍 200，审计里标 <c>already_revoked</c>）。
+    /// </summary>
+    private static IResult RevokeDevice(
+        Guid id,
+        HttpContext http,
+        DeviceRepository devices,
+        AuditRepository audit,
+        TimeProvider clock)
+    {
+        var target = devices.List().FirstOrDefault(device => device.Id == id);
+        if (target is null)
+        {
+            return Results.NotFound(new { error = "设备不存在" });
+        }
+
+        var now = clock.GetUtcNow();
+        var revokedNow = devices.Revoke(id, now);
+        var revokedAt = revokedNow ? now : target.RevokedAt;
+
+        audit.Append(
+            http.GetDevice().Id,
+            DeviceRevokeAuditAction,
+            JsonSerializer.Serialize(
+                new
+                {
+                    device_id = target.Id,
+                    name = target.Name,
+                    role = target.Role,
+                    already_revoked = !revokedNow,
+                },
+                ClubJson.Options),
+            now);
+
+        return Results.Ok(new DeviceRevokeResponse(target.Id, revokedAt, !revokedNow));
+    }
+
+    private static DeviceItem ToItem(Device device) => new(
+        device.Id,
+        device.Name,
+        device.Role,
+        device.CanUpload,
+        device.CreatedAt,
+        device.LastSeenAt,
+        device.RevokedAt);
+
+    private static PackageItem ToItem(Package package) => new(
+        package.Id,
+        package.Kind,
+        package.Version,
+        package.Sha256,
+        package.Size,
+        package.Filename,
+        package.Notes,
+        package.State,
+        package.UploadedAt);
 }
+
+/// <summary>
+/// 设备条目（GET /api/admin/devices）。<c>src/Shared/**</c> 本票只读，
+/// 因此管理面板专用契约放在端点层；序列化仍走全局 snake_case 约定。
+/// </summary>
+public sealed record DeviceItem(
+    Guid Id,
+    string Name,
+    DeviceRole Role,
+    bool CanUpload,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastSeenAt,
+    DateTimeOffset? RevokedAt);
+
+/// <summary>DELETE /api/admin/devices/{id} 的响应。<c>revoked_at</c> 为 null 只可能发生在目标本就不存在时。</summary>
+public sealed record DeviceRevokeResponse(Guid DeviceId, DateTimeOffset? RevokedAt, bool AlreadyRevoked);
+
+/// <summary>包条目（GET /api/admin/packages）。</summary>
+public sealed record PackageItem(
+    Guid Id,
+    PackageKind Kind,
+    string Version,
+    string Sha256,
+    long Size,
+    string Filename,
+    string? Notes,
+    PackageState State,
+    DateTimeOffset UploadedAt);

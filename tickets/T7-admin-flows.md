@@ -24,9 +24,14 @@
 
 ## 验证命令
 
+> ⚠ 本机 `dotnet test` 不可用；`dotnet build` 必须带 `-m:1`（见 `.scratch/issues/I1-test-host-recursion.md`）。
+
 ```powershell
-dotnet test tests/Server.Tests/Server.Tests.csproj --filter "FullyQualifiedName~Admin"
+dotnet build src/Server/ClubN1MM.Server.csproj -m:1
+dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll
 ```
+
+基线：现有 **22 条必须继续全绿且断言不改**，新增 Admin 用例叠加在之上。
 
 **测试分层**：L2（Server.Tests 全量）+ 真机点一遍面板。
 
