@@ -3,6 +3,11 @@ using ClubN1MM.Client.Api;
 using ClubN1MM.Client.Versioning;
 using ClubN1MM.Shared;
 
+// T14 C2：<see cref="ClubN1MM.Client.Installer.ProgramInstallService.EnsureInstalledAsync"/> 降为 internal 之后，
+// 测试程序集（AssemblyName = Client.Tests）仍需直调它来锁住安装编排本身的行为（单飞/已最新/降级/校验）。
+// 这是**测试专用**的可见性延伸，不是产品入口：src/Client 之外除测试程序集外仍然写不出这行调用。
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Client.Tests")]
+
 namespace ClubN1MM.Client.Installer;
 
 /// <summary>
@@ -105,8 +110,15 @@ public sealed class ProgramInstallService
         return await EnsureInstalledAsync(state.Program, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>把本机版本对齐到 <paramref name="recommended"/>。永不抛"安装失败"式异常，一律返回结论。</summary>
-    public async Task<ProgramInstallOutcome> EnsureInstalledAsync(
+    /// <summary>
+    /// 把本机版本对齐到 <paramref name="recommended"/>。永不抛"安装失败"式异常，一律返回结论。
+    ///
+    /// <para><b>T14 C2：它是 <c>internal</c>，不是 <c>public</c>。</b>本入口**没有冻结闸门** ——
+    /// 冻结核在 <see cref="EnsureRecommendedInstalledAsync"/> 里（那里才拿得到 <c>/api/state</c> 的 freeze 字段，D13）。
+    /// 公开它就等于给出一条"直调即跳过冻结"的路，所以唯一的公开安装入口只能是
+    /// <see cref="EnsureRecommendedInstalledAsync"/>。判定顺序与分支一个字没动，改的只有可见性。</para>
+    /// </summary>
+    internal async Task<ProgramInstallOutcome> EnsureInstalledAsync(
         PackageRef recommended,
         CancellationToken cancellationToken = default)
     {

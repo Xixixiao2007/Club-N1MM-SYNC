@@ -73,6 +73,18 @@ public sealed class PackageRepository
     /// <summary>
     /// 插入一条包**并**写下它的文件清单（同一事务：不允许出现"包在、清单缺"的中间态）。
     /// 数据包（多文件分发单元）走这条路径。
+    ///
+    /// <para><b>T14 C5：同 <c>sha256</c> 的第二次落行不再 500。</b>
+    /// 调用方（<see cref="DataPackageService.RecordDistribution"/>）是「先 <see cref="FindBySha256"/>、
+    /// 没有再插」两段，两段各自原子但**合起来不是**：两个并发刷新都能在"查"时看到空，
+    /// 后到的那个 INSERT 撞 <c>packages.sha256</c> 的 UNIQUE → 线上 500。
+    /// 所以这里把"落行"本身做成冲突即复用：<c>INSERT … ON CONFLICT(sha256) DO NOTHING</c>，
+    /// 受影响行数为 0 时**回读**已存在的那一行并原样返回（用它自己的 id / version / notes / uploaded_at / state，
+    /// 清单也不改写 —— 清单描述的是被落下的那一代）。
+    /// 于是"返回同一个 id"是靠回读保证的，不是靠"第二次被吞掉"。</para>
+    ///
+    /// <para>为什么不用 <c>INSERT OR IGNORE</c>：它会把任何约束冲突（含将来新增的 CHECK）都吞成 0 行，
+    /// 拿它当"重复"的判据太宽；<c>ON CONFLICT(sha256)</c> 只指定这一个唯一键，判据与语义一一对应。</para>
     /// </summary>
     public Package InsertWithFiles(
         PackageKind kind,
@@ -86,15 +98,43 @@ public sealed class PackageRepository
         DateTimeOffset now,
         PackageState state = PackageState.Draft)
     {
-        Package? inserted = null;
+        Package? result = null;
 
         _database.WithTransaction(() =>
         {
-            inserted = Insert(kind, version, sha256, size, filename, notes, uploadedBy, now, state);
-            SetFiles(inserted.Id, files);
+            var id = Guid.NewGuid();
+            var inserted = _database.Execute(
+                """
+                INSERT INTO packages (id, kind, version, sha256, size, filename, notes, state, uploaded_by, uploaded_at)
+                VALUES (@id, @kind, @version, @sha256, @size, @filename, @notes, @state, @uploadedBy, @uploadedAt)
+                ON CONFLICT(sha256) DO NOTHING;
+                """,
+                new SqlParam("id", id),
+                SqlParam.Text("kind", KindToText(kind)),
+                SqlParam.Text("version", version),
+                SqlParam.Text("sha256", sha256),
+                SqlParam.Int("size", size),
+                SqlParam.Text("filename", filename),
+                SqlParam.Text("notes", notes),
+                SqlParam.Text("state", StateToText(state)),
+                new SqlParam("uploadedBy", uploadedBy),
+                SqlParam.Timestamp("uploadedAt", now));
+
+            if (inserted > 0)
+            {
+                // 本条是第一个落行的：清单由它写
+                SetFiles(id, files);
+                result = new Package(id, kind, version, sha256, size, filename, notes, state, uploadedBy, now);
+                return;
+            }
+
+            // 冲突 = 这一代已经被别人落了：复用那一行（同一事务内回读，看到的就是别人提交后的结果）
+            result = FindBySha256(sha256)
+                     ?? throw new SqliteException(
+                         $"packages.sha256={sha256} 的插入被冲突忽略，但回读不到该行：库与索引不一致，拒绝编造一个包");
         });
 
-        return inserted!;
+        return result!;
     }
 
     /// <summary>写入/覆盖一个包的文件清单（按 <c>package_id, filename</c> 幂等）。</summary>

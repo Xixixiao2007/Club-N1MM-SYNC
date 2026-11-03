@@ -174,6 +174,167 @@ public sealed class UpdateCycleTests
         Assert.AreEqual(0, factory.Calls);
     }
 
+    // ---------- T14 C7：区分「配置损坏」与「未注册」 ----------
+
+    [TestMethod]
+    public async Task C7_a_corrupt_settings_file_is_reported_as_damage_not_as_not_enrolled()
+    {
+        // 文件**在**，但不是 JSON：旧实现 Load() 返回 null → 报"没有 settings.json"，
+        // 让人去查"是不是没装过"，方向完全错。损坏与不存在必须给出不同的可读原因。
+        using var temp = new TempRoot("update-corrupt-json");
+        var store = StoreAt(temp);
+        Directory.CreateDirectory(store.DirectoryPath);
+        File.WriteAllText(
+            store.SettingsFilePath,
+            "{ \"server_url\": [这不是 json",
+            new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var factory = new RecordingSessionFactory();
+        var cycle = new UpdateCycle(store, factory.Create);
+
+        var outcome = await cycle.RunOnceAsync();
+
+        Assert.AreEqual(UpdateCycleStatus.NotEnrolled, outcome.Status, "退出码语义不变（NotEnrolled → 2）");
+        Assert.AreEqual(2, UpdateCheckRunner.ExitCodeFor(outcome.Status), "不新增退出码：仍是 2");
+        Assert.AreEqual(0, factory.Calls, "配置损坏时也不许构造会话");
+        StringAssert.Contains(outcome.Message, "配置损坏", "文件在但解析不了 = 配置损坏，措辞必须与『未注册』不同");
+        StringAssert.Contains(outcome.Message, "settings.json", "仍要指得出是哪个文件");
+    }
+
+    [TestMethod]
+    public async Task C7_an_undecryptable_token_is_reported_as_damage_not_as_missing_token()
+    {
+        // 合法 JSON、但令牌密文不是 DPAPI 能解的东西（换机/被截断）：旧实现与"根本没有令牌"同一条文案，
+        // 运维分不清"还没登记"和"登记过但本机换了"。
+        using var temp = new TempRoot("update-corrupt-token");
+        var store = StoreAt(temp);
+        Directory.CreateDirectory(store.DirectoryPath);
+        var settings = new ClientSettings
+        {
+            ServerUrl = "http://127.0.0.1:65530/club",
+            TokenProtectedBase64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("not-a-dpapi-blob")),
+        };
+        File.WriteAllText(
+            store.SettingsFilePath,
+            JsonSerializer.Serialize(settings, ClubJson.Options),
+            new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var factory = new RecordingSessionFactory();
+        var cycle = new UpdateCycle(store, factory.Create);
+
+        var outcome = await cycle.RunOnceAsync();
+
+        Assert.AreEqual(UpdateCycleStatus.NotEnrolled, outcome.Status, "退出码语义不变（NotEnrolled → 2）");
+        Assert.AreEqual(2, UpdateCheckRunner.ExitCodeFor(outcome.Status), "不新增退出码：仍是 2");
+        Assert.AreEqual(0, factory.Calls, "令牌解不开时不许构造会话（也就不会匿名发请求被 401）");
+        StringAssert.Contains(outcome.Message, "配置损坏", "解不开的密文 = 配置损坏，不能报成『没有令牌』");
+    }
+
+    [TestMethod]
+    public async Task C7_a_missing_file_still_says_not_enrolled_rather_than_damaged()
+    {
+        // 反向保险：两种原因真的**不同**，而不是全被塞进同一个文案
+        using var temp = new TempRoot("update-missing-vs-corrupt");
+        var store = StoreAt(temp); // 什么都没写：文件不存在
+        var factory = new RecordingSessionFactory();
+        var cycle = new UpdateCycle(store, factory.Create);
+
+        var outcome = await cycle.RunOnceAsync();
+
+        Assert.AreEqual(UpdateCycleStatus.NotEnrolled, outcome.Status, outcome.Describe());
+        Assert.AreEqual(2, UpdateCheckRunner.ExitCodeFor(outcome.Status));
+        StringAssert.Contains(outcome.Message, "未注册", "文件不存在仍是『未注册』");
+        Assert.IsFalse(
+            outcome.Message.Contains("配置损坏", StringComparison.Ordinal),
+            "文件不存在不是损坏：不许两条分支给同一句话");
+    }
+
+    // ---------- T14 C8：HttpClient 复用（不再每周期新建） ----------
+
+    [TestMethod]
+    public async Task C8_two_cycles_on_one_instance_reuse_a_single_http_client()
+    {
+        using var temp = new TempRoot("update-http-reuse");
+
+        // /api/state 一律 500 → 两个周期都以"检查没做成"结束，但 HTTP 真的发了两次。
+        // 于是"复用"不可能是靠少跑一次造成的。
+        using var server = new LoopbackHttpServer(_ => CannedResponse.Status(500, "{\"error\":\"模拟服务端不可用\"}"));
+        var store = EnrolledStore(temp, server.BaseAddress.ToString(), "token-http");
+
+        var created = 0;
+        using var cycle = new UpdateCycle(
+            store,
+            sessionFactory: null, // 走**真**生产装配：这是唯一能证明生产路径复用 HttpClient 的办法
+            httpClientFactory: () =>
+            {
+                created++;
+                return new HttpClient { Timeout = ApiClient.DefaultTimeout };
+            });
+
+        var first = await cycle.RunOnceAsync();
+        var second = await cycle.RunOnceAsync();
+
+        Assert.AreEqual(UpdateCycleStatus.CheckFailed, first.Status, first.Describe());
+        Assert.AreEqual(UpdateCycleStatus.CheckFailed, second.Status, second.Describe());
+        Assert.AreEqual(2, server.Requests.Count, "两个周期都必须真的发过 HTTP（复用不是『第二次没跑』）");
+        Assert.AreEqual(1, created, "同一个 UpdateCycle 实例只该构造一次 HttpClient（旧实现是每周期两条：ApiClient + 下载器）");
+    }
+
+    [TestMethod]
+    public async Task C8_disposing_the_cycle_releases_the_http_client_it_created()
+    {
+        using var temp = new TempRoot("update-http-dispose");
+        using var server = new LoopbackHttpServer(_ => CannedResponse.Status(500, "{}"));
+        var store = EnrolledStore(temp, server.BaseAddress.ToString(), "token-dispose");
+
+        var handler = new DisposeTrackingHandler();
+        var cycle = new UpdateCycle(
+            store,
+            sessionFactory: null,
+            httpClientFactory: () => new HttpClient(handler));
+
+        await cycle.RunOnceAsync();
+        Assert.IsFalse(handler.Disposed, "跑完一个周期还不该释放：下一个周期要复用它");
+
+        cycle.Dispose();
+        Assert.IsTrue(handler.Disposed, "可被释放：常驻驱动 Dispose 时不得留下连接池");
+    }
+
+    [TestMethod]
+    public void C8_reuses_the_client_across_notices_and_creates_it_lazily()
+    {
+        // 反向保险：没走到装配就不该建 HttpClient（未注册路径的"零 HTTP"性质不能被这个改动破坏）
+        using var temp = new TempRoot("update-http-lazy");
+        var store = StoreAt(temp); // 没有 settings.json
+        var created = 0;
+        using var cycle = new UpdateCycle(
+            store,
+            sessionFactory: null,
+            httpClientFactory: () =>
+            {
+                created++;
+                return new HttpClient();
+            });
+
+        var outcome = cycle.RunOnceAsync().GetAwaiter().GetResult();
+
+        Assert.AreEqual(UpdateCycleStatus.NotEnrolled, outcome.Status, outcome.Describe());
+        Assert.AreEqual(0, created, "没到装配会话那一步，就不该构造 HttpClient");
+    }
+
+    /// <summary>只用来观测"HttpClient 到底被释放了没"的 handler。</summary>
+    private sealed class DisposeTrackingHandler : HttpMessageHandler
+    {
+        public bool Disposed { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
     // ---------- AC1：已注册 → 用设置里的地址与令牌装配，然后交给既有安装编排 ----------
 
     [TestMethod]

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using ClubN1MM.Client.Api;
@@ -149,6 +150,48 @@ public sealed class FreezeGateTests
 
         Assert.AreEqual(ProgramInstallStatus.Succeeded, outcome.Status, outcome.Describe());
         Assert.IsTrue(installer.Ran, "不冻结时必须照常安装");
+    }
+
+    // ---------- T14 C2：不存在绕过冻结闸门的公开入口 ----------
+
+    /// <summary>
+    /// T14 C2（AC1/AC2）：冻结闸门只挂在 <see cref="ProgramInstallService.EnsureRecommendedInstalledAsync"/>。
+    /// 直调 <c>EnsureInstalledAsync</c> 就等于跳过 D13 —— 所以它必须**不再公开**，
+    /// 且公开面里不许出现第二个能触发安装链的方法。
+    ///
+    /// 这条用例是反射断言，不是行为断言：它锁的是"能不能写出这行调用"，而不是"调了会怎样"。
+    /// </summary>
+    [TestMethod]
+    public void AC2_the_freeze_gate_has_no_public_bypass()
+    {
+        var type = typeof(ProgramInstallService);
+
+        var direct = type.GetMethod(
+            "EnsureInstalledAsync",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null,
+            types: new[] { typeof(PackageRef), typeof(CancellationToken) },
+            modifiers: null);
+
+        Assert.IsNotNull(direct, "C2：直调入口必须仍然存在（只是不再对 src/Client 之外公开）");
+        Assert.IsFalse(
+            direct!.IsPublic,
+            "C2：EnsureInstalledAsync 不得再是 public —— public 面里的它没有冻结闸门，直调即绕过 D13");
+        Assert.IsTrue(
+            direct.IsAssembly,
+            "C2：应为 internal（Assembly 可见性）；测试经 InternalsVisibleTo 仍可调，产品代码不行");
+
+        // 唯一公开的安装入口必须就是带闸门的那个：凡是返回安装结局的 public 实例方法都得消失
+        var publicInstallEntries = type
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(method => method.ReturnType == typeof(Task<ProgramInstallOutcome>))
+            .Select(method => method.Name)
+            .ToArray();
+
+        CollectionAssert.AreEquivalent(
+            new[] { nameof(ProgramInstallService.EnsureRecommendedInstalledAsync) },
+            publicInstallEntries,
+            "C2：公开面里只能有带冻结闸门的那一个安装入口；多一个就是一条绕过路径");
     }
 
     // ---------- AC5：本机更高 → 永不自动降级（锁住 T4 的既有行为，T6 不改它） ----------
