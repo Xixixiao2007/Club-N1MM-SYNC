@@ -75,7 +75,7 @@
 
 | 票 | 状态 |
 |---|---|
-| **T5** | **白名单证据已到手**（唯一剩余正式票）：本机 ini 是首次运行骨架（43 段/79 键，无个人项）；2026-11-03 晚 human 提供了**另一台已配置机器**的真实 ini（5123 B / 330 行 / `LastVersionExecuted=1.0.11031.0` / sha256 `9306e267…`），实测落点已确认：操作员 = `[EntryWindow]Operator`、串口+电台 = `[Port1]`–`[Port8]`（`ComPortNum*`/`RadioName*`/`RadioType*`/`PortSpeed*`…）+ `[Lpt1]`–`[Lpt3]` + `[Winkey]`。**SPEC 里写的 `[Station]`/`[Radio*]`/`[Audio*]` 三个段名全都不存在**。<br>**剩余两个待 human 拍板（都不改 AC）**：①**音频设备在 ini 层面无落点**（全文 + 另外 6 个文件都没有音频键）——首版是否含音频？②界面偏好（颜色/字体/窗口位置/`IsOpen`）算不算个人层？<br>证据与白名单草案：`.scratch/evidence/T5-ini-inventory.md` §8–§16；票尾口径：`tickets/T5-config-synthesis.md`。 |
+| **T5** | **白名单证据已到手**（唯一剩余正式票）：本机 ini 是首次运行骨架（43 段/79 键，无个人项）；2026-11-03 晚 human 提供了**另一台已配置机器**的真实 ini（5123 B / 330 行 / `LastVersionExecuted=1.0.11031.0` / sha256 `9306e267…`），实测落点已确认：操作员 = `[EntryWindow]Operator`、串口+电台 = `[Port1]`–`[Port8]`（`ComPortNum*`/`RadioName*`/`RadioType*`/`PortSpeed*`…）+ `[Lpt1]`–`[Lpt3]` + `[Winkey]`。**SPEC 里写的 `[Station]`/`[Radio*]`/`[Audio*]` 三个段名全都不存在**。<br>**剩余两个决策已由 human 拍板（2026-11-03 晚）**：①**界面偏好全部归个人层**（颜色/字体/窗口位置/`IsOpen`/`FontSizeAdjustments`/`Graphing` 一律取本机值；共享层因此只剩 `[Configurer]` 参赛设置 + `[Multi User]` + `[RTC]`）；②**音频设备首版不含，挂新票**（真实 ini 与 6 个同目录文件里都无音频键，SPEC 5.6.1 禁猜）。<br>**T5 现已具备开工条件**：白名单已定稿（`.scratch/evidence/T5-ini-inventory.md` §15）。 |
 
 ## T5 前置调查（2026-11-03，已完成第一轮）
 

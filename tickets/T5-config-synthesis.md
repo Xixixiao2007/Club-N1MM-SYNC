@@ -111,3 +111,19 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 3. **机器相关键归个人层**：`[Configurer] RecentContest 1..3`（含 `C:\Users\<别人>\…` 绝对路径）、`[ExternalBroadcast]`（127.0.0.1 端口）。
 4. **版本漂移防护（硬性）**：证据来自 1.0.11031.0，目标版 1.0.11469.0。白名单必须用**段+键模式匹配**（`[Port*] ComPortNum*`），不许硬编码 8 份固定字节串；并且**白名单键在真实 ini 里一个都没匹配上 → 拒绝合成并报错**（fail-closed）。这条把"版本改名导致静默冲掉个人项"变成"响亮失败"。
 5. 界面偏好（颜色/字体/窗口位置/`IsOpen`/`FontSizeAdjustments`/`Graphing`）是否算个人层，仍待 human 一句话。
+
+### 三个待定项已由 human 拍板（2026-11-03 晚，**AC 原文未改**）
+
+1. **界面偏好 = 个人层（选 A「全部归个人」）**。
+   即 `[ApplicationColors]`(24) / `[ApplicationFonts]`(5) / 所有窗口的 `Left/Top/Width/Height/WindowState` / 全部 `IsOpen` /
+   `[FontSizeAdjustments]` / `[Graphing]`（以及机器足迹 `[Other] LastVersionExecuted`、`IngorePacketSpotsBefore`、
+   `[Function Keys] AHKSettingSetOnce`）**一律取本机值**，共享层不得覆盖。
+   后果（明确记账）：俱乐部可下发的东西变窄了 —— 共享层实际只剩
+   `[Configurer]` 的 `Contest Type`/`Contest NR`/`DXLog Name`/`CW Speed 1`、`[Multi User]`、`[RTC]`。
+   若将来要下发更多（如集群/波段图设置），那些键当前**未知**，需另立票取证——白名单是数据，扩展成本低。
+2. **音频设备 = 首版不含，挂新票**（选 B）。
+   理由：真实 ini 与 6 个同目录文件里都没有任何音频键，SPEC 5.6.1 禁猜。新票待开，题面已定：
+   「N1MM 的声卡配置到底落在哪（ini / s3db / 注册表）——先取证再实现」。**在它落地前，成员的声卡配置不会被保护也不会被覆盖**（现状：不动它，等于保持原样）。
+3. 白名单其余部分按 `.scratch/evidence/T5-ini-inventory.md` §14 定稿：
+   `[EntryWindow] Operator`、`[Port1]`–`[Port8]` 的 10 组键、`[Lpt1]`–`[Lpt3]` 同型、`[Winkey]` 全段、
+   `[Other] Score Reporting Password`（**凭据，永不外发**）、`[Configurer] RecentContest 1..3`、`[ExternalBroadcast]` 全段。

@@ -201,10 +201,28 @@ $lines | Select-String -Pattern 'Call|Operator|Radio|COM\d|SoundCard|Audio|Mixer
 
 **音频族**：**留空 + 挂账**（§11）。
 
-## 15. 待 human 拍板（两个，都与 AC 原文无关）
+## 15. ~~待 human 拍板~~ → **已拍板（2026-11-03 晚）**
 
-1. **界面偏好算不算个人层？** 算 = 每人保留配色/布局/窗口习惯，俱乐部无法统一界面；不算 = 俱乐部强制统一，但成员窗口习惯被覆盖。D7 只列了呼号/串口/电台/音频/功率，**没提界面**。
-2. **音频设备怎么处理？** 首选：另有来源（比如你告诉我 N1MM 的声卡配置在哪个界面/文件里存）；备选：首版不含音频、挂新票；最差：按 D7 文义硬猜键名（我不建议，且 SPEC 禁猜）。
+1. **界面偏好算个人层 —— human 选 A「全部归个人」**。白名单因此包含：`[ApplicationColors]` 24 键、
+   `[ApplicationFonts]` 5 键、各窗口的 `Left/Top/Width/Height/WindowState`、全部 `IsOpen`、
+   `[FontSizeAdjustments]`、`[Graphing]`、以及机器足迹（`[Other] LastVersionExecuted` / `IngorePacketSpotsBefore`、
+   `[Function Keys] AHKSettingSetOnce`）。
+   **记账**：共享层实际只剩 `[Configurer]` 的参赛设置（`Contest Type`/`Contest NR`/`DXLog Name`/`CW Speed 1`）
+   + `[Multi User]` + `[RTC]`。俱乐部将来若要下发更多，那些键未知、需另票取证。
+2. **音频设备 —— human 选 B「首版不含，挂新票」**。T5 白名单**不含任何音频键**；
+   新票题面：先查清 N1MM 声卡配置落在哪（ini / s3db / 注册表），再实现。在此期间音频设置既不被保护也不被覆盖。
+
+**据此定稿的白名单（首版）**：
+- `[EntryWindow] Operator`
+- `[Port1]`–`[Port8]`：`ComPortNum*`、`PortSpeed*`、`PortStopBits*`、`DTRFunction*`、`RTSFunction*`、`RadioName*`、`RadioType*`、`IcomCode*`、`IsRadioPort*`、`AssociatedDigWndNr*`
+- `[Lpt1]`–`[Lpt3]`：同族（后缀 9–11）
+- `[Winkey]` 全段
+- `[Other] Score Reporting Password`（凭据；永不外发、永不写日志）
+- `[Configurer] RecentContest 1..3`
+- `[ExternalBroadcast]` 全段
+- 界面偏好全量（见上面第 1 条清单）
+- 机器足迹三项
+- **音频：无条目（挂账）**
 
 ## 16. 本轮明确没做的事
 
