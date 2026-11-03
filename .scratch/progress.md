@@ -2,18 +2,19 @@
 
 ## 明天开工第一件事（下一会话照此执行）
 
-1. **开新会话**，先读本文件 + `CONTEXT.md` + **`AGENTS.md`**（现在是权威环境约定）+ `tickets/README.md`，再核对 `git log --oneline -3` 与工作区是否干净。
-   正确快照：`git status` **为空**；`git log` 顶部是本文件快照提交，**其下一条是 `3365595`（T14）**。
+1. **开新会话**，先读本文件 + `CONTEXT.md` + **`AGENTS.md`**（权威环境约定）+ `tickets/README.md`，再核对 `git log --oneline -3` 与工作区是否干净。
+   正确快照：`git status` **为空**；`git log` 顶部是本文件快照提交，**其下一条是 `bd5c6ef`（T15）**。
 2. **新会话角色 = 纯指挥**：`spawn_teammate` 派票，自己只做「独立复算 + code-review + 本地提交 + 更新本文件」，**不亲手改实现代码**。
-3. **派活前先跑票面体检**：`powershell -File dsh\tools\check-ticket.ps1 -Ticket tickets\T<n>-*.md`（本票要新建的路径用 `-ExpectNew ".scratch\*T15.md"` —— **传单个通配符**，这个 bash 包装层传逗号数组不可靠）。
-4. **唯一还差的"能真用"的一票 = T15（见下）**，它需要 human 做一次需求确认；其余候选票见下。
-5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch T15.md -MaxMinutes 40`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
+3. **派活前先跑票面体检**：`powershell -File dsh\tools\check-ticket.ps1 -Ticket tickets\T<n>-*.md`（本票要新建的路径用 `-ExpectNew ".scratch\*T<n>.md"` —— **传单个通配符**，这个 bash 包装层传逗号数组不可靠）。
+4. **T15 已完成**，所以"客户端真能自动更新"这条链现在是通的：enroll 成功 → 自动注册计划任务 → 每小时/登录时跑 `--check` → 结局落 `update-check.log`。
+   **下一张要 human 拍板的 = C1（数据包下载契约，见下）**：开工前必须跟 human 过一句（它要定"逐文件端点 vs 打归档"）。
+5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch T<n>.md -MaxMinutes 40`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
 
-**更新时间**：2026-11-03 11:35
+**更新时间**：2026-11-03（T15 收口）
 
-**阶段**：Implement（指挥模式）　**HEAD**：`3365595`（T14）
+**阶段**：Implement（指挥模式）　**HEAD**：`bd5c6ef`（T15）
 
-## 已完成（15 项，服务端 70 + 客户端 162 = 232 条测试全绿）
+## 已完成（16 项，服务端 70 + 客户端 178 = 248 条测试全绿）
 
 | 票 | 内容 | 提交 | 服务端 | 客户端 |
 |---|---|---|---|---|
@@ -29,10 +30,11 @@
 | T6 | 冻结与回退 | `fd4417a` | 67 | 116 |
 | T12 | 客户端更新循环 + `--check` | `083f592` | 67 | 130 |
 | T13 | 计划任务驱动自动检查 | `8dbafae` | 67 | 155 |
-| **T14** | **小债务清理（C2/C5/C7/C8）** | **`3365595`** | **70** | **162** |
+| T14 | 小债务清理（C2/C5/C7/C8） | `3365595` | 70 | 162 |
+| **T15** | **enroll 后自动注册计划任务 + `--check` 结局有界落盘** | **`bd5c6ef`** | **70** | **178** |
 | R1 | 数据源调研 | — | — | — |
 
-## 本会话（指挥模式）交付的 4 张票，全部经 Lead 独立复算
+## 指挥模式交付的 6 张票（T11–T15，跨两个会话），全部经 Lead 独立复算
 
 | 票 | 强制全量重建 | 服务端 | 客户端 |
 |---|---|---|---|
@@ -41,21 +43,25 @@
 | T12 | 0 警 0 错 | 67/0 | 130/0（+ 真进程 `--check` 退出码 2 实测） |
 | T13 | 0 警 0 错 | 67/0 | 155/0 |
 | T14 | 0 警 0 错 | 70/0 | 162/0 |
+| **T15** | **0 警 0 错** | **70/0** | **178/0** |
 
-## 下一张票 = **T15**（human 2026-11-03 已拍板，票面已就绪）
+## T15 已收口（`bd5c6ef`）—— 客户端"真能自动更新"这条链现在是通的
 
-**决策 = 方案 A**（human 原话"按你的规划来"，采纳我此前的建议）：
+交付（方案 A，human 2026-11-03 拍板）：
 
-- **enroll 成功后自动注册**那个 per-user 计划任务（复用 T13 的 `ScheduledTaskRegistrar`，不新写一套）；
-- **`--register-task` 保留为手动兜底**（部署者仍可单独跑，行为不变）；
-- **配套并入 T15**：`--check` 的结局落盘到 `%LOCALAPPDATA%\ClubN1MM\update-check.log`
-  （每轮一行：UTC 时间 / status / reason / 退出码；**必须有界**，滚动或截断；写日志失败不影响退出码）。
-  原因：计划任务在后台跑，失败目前是**静默**的，运维只能靠猜。
+- **enroll 成功后自动注册**那条 per-user 计划任务（复用 T13 的 `ScheduledTaskRegistrar`，没有第二套实现）：
+  接缝在 `EnrollmentService.EnrollAsync` 的 `_store.Save(...)` 之后；注册失败**不回滚** enroll（AC2），
+  结论落 `EnrollmentOutcome.TaskRegistration` + 日志。
+- **`--register-task` 仍是手动兜底**，行为与 T13 一字不变（含 60 s 执行器超时）；
+  enroll 路径刻意压到 **15 s**（首次运行窗体会 `await` 这一段，60 s 无响应比失败更伤体验）。
+- **`--check` 结局落盘** `%LOCALAPPDATA%\ClubN1MM\update-check.log`：每轮一行（UTC / status / reason / exit），
+  单文件 **64 KB** 上限、按行对齐保留尾部；写日志失败一律吞掉，**不影响退出码**。
+  写入者与 `settings.json` 同目录 → 测试天然隔离，生产路径正好是 AC 指定的那个。
 
-**为什么这是"真能自动更新"的最后一块**：T12 给了 `--check`（跑一次），T13 给了 `--register-task`（登录时 + 每小时，当前用户 + 最小权限），
-但**装完之后没有任何生产代码调用注册** —— 机制齐了，真机上自动更新仍不会发生。
+验证（Lead 独立复算，不采信 worker 自报）：强制全量重建 **0 警 0 错**；服务端 **70/0**、客户端 **178/0**（基线 162 → +16）；
+既有测试文件零改动（两个新用例文件），禁区（`Shared`/`Ui`/`Server`/`sln`/`CONTEXT`/`SPEC`）机械核对输出为空。
 
-票面：`tickets/T15-auto-register.md`（已用 `check-ticket.ps1` 体检：0 FAIL / 2 WARN，WARN 是它自己要新建的 plans/evidence 文件）。
+证据：`.scratch/evidence/T15.md`（AC 逐条 + 真实退出码 + Lead 复算 + 9 条残留风险）。
 
 ## 其余候选（都诊断好了，**未开票**）
 
@@ -71,7 +77,7 @@
 |---|---|
 | **T5** | **被 human 阻塞**（唯一剩余正式票）：需把 N1MM 启动一次生成 `N1MMLogger.ini` |
 
-## 本会话新增的环境资产（retro 落地）
+## 环境资产（retro 落地，T11–T14 会话产出）
 
 - **`AGENTS.md`**（`f44aa19` + 后续补充）：本机验证命令唯一形态、三条硬禁令、票的纪律、以及本轮新增的四条硬事实——
   ① 取 WinExe 退出码必须 `cmd /d /v:on` + `!ERRORLEVEL!`（用 `%ERRORLEVEL%` 会读到旧值）；
