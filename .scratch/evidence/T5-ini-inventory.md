@@ -128,3 +128,87 @@ $lines | Select-String -Pattern 'Call|Operator|Radio|COM\d|SoundCard|Audio|Mixer
 - **没有**写任何实现代码；`src/Client/Config/**` 仍不存在。
 - **没有**改动人工的 N1MM 配置、没有启动/强杀 N1MM 进程。
 - **没有**改动 `N1MM Logger.ini` 本身（只读）。
+
+---
+
+# 第二轮：来自「另一台已配置」机器的真实 ini（2026-11-03）
+
+## 8. 来源身份（可复核，非推测）
+
+| 项 | 观测值 |
+| --- | --- |
+| 文件名 | `N1MM Logger.ini`（带空格，标准名） |
+| 大小 / 行数 | **5123 B / 330 行**（对比本机骨架 2352 B / 165 行） |
+| sha256 | `9306e267211552fdc08ad2d14488e7605de3734fde9b08621943c33633c28dd5` |
+| N1MM 版本足迹 | `[Other]LastVersionExecuted=` **1.0.11031.0** ← **比本机 1.0.11469 旧**（版本漂移，见 §13） |
+| 来源机线索 | `[Configurer]RecentContest *` 里的绝对路径是 `C:\Users\Lenovo\Documents\N1MM Logger+\...` → 另一台机器、另一个用户名 |
+| 同时提供的其它文件 | `N1MMRotor.ini`（57 B，只有 `[RotorForm]` 窗口位置）、`realtimescorereport.ini`（261 B，`[ExternalBroadcast]` + cqcontest.ru 上报 URL）、`N1MMGrayLine.ini`（**0 B**）、`NetworkStatus.ini`（1085 B，**二进制文件**，不是文本 ini）、`DX grd_log.ini` / `OCEANIASSB grd_log.ini`（各 1313 B，**每场比赛一份的 grid log 产物**，属比赛数据、不进配置层，本轮未读取内容） |
+
+## 9. 相对本机骨架「新增」的 section（只在配置后才出现）
+
+`[BandMap]`、`[Configurer]`（骨架里是空的）、`[EditContact]`、`[EntryWindow]`（骨架空）、`[ExternalBroadcast]`、
+`[FontSizeAdjustments]`、`[Graphing]`、`[LogTypeSelectionDialog]`、`[Lpt1]`/`[Lpt2]`/`[Lpt3]`、
+`[Multi User]`、`[Port1]`…`[Port8]`、`[RTC]`、`[StationDialog]`、`[Winkey]`。
+
+## 10. SPEC 5.6.1 三个候选族的实测落点（**这是白名单的唯一依据**）
+
+| 候选族 | 真实键 | 结论 |
+| --- | --- | --- |
+| **呼号 / 操作员** | `[EntryWindow] Operator=`（有值） | ✅ **有一个落点**。注意**没有 `[Station]` 段**——SPEC 里写的"`[Station]` 类"在实测里不成立，真名是 `[EntryWindow]Operator` |
+| **串口 + 电台型号** | `[Port1]`：`ComPortNum1`、`PortSpeed1`、`PortStopBits1`、`DTRFunction1`、`RTSFunction1`、`RadioName1`、`RadioType1`、`IcomCode1`、`IsRadioPort1`、`AssociatedDigWndNr1`；`[Port2]`–`[Port8]` 同型（编号后缀 2–8）；`[Lpt1]`–`[Lpt3]` 同型（后缀 9–11）；`[Winkey]`：`Winkey UsePot`、`Winkey2RTTYPort` | ✅ **落点最多**，且**没有 `[Radio*]` 段**——真名是 `[Port1..8]` / `[Lpt1..3]` |
+| **音频设备** | **不存在** —— 全文没有 `[Audio*]` 段，也没有 `SoundCard` / `Mixer` / 设备名类键 | ❌ **在 ini 层面无落点**。见 §11，这是本轮最重要的发现 |
+
+## 11. 关键缺口：音频设备不在 `N1MMLogger.ini` 里
+
+327 行全文 + 同时给的另外 6 个文件里，**都没有任何音频设备键**。可能原因（**均未验证，不得据此写代码**）：
+音频设置可能按比赛日志存在 `.s3db` 数据库里、存在注册表、或存在更新版本才有的段。
+
+**对 T5 的影响**：D7 列举的"音频设备"这一类**当前没有可写的白名单条目**。所以：
+- 白名单**首版只能覆盖"呼号/操作员 + 串口/电台型号（含 LPT/Winkey）"两族**；
+- 音频族**必须挂账**（要么另找证据来源，要么明确不在首版范围）。这属于 AC 之外的口径，需 human 拍板（见票尾）。
+
+## 12. 必须单独对待的键（安全与"机器相关"）
+
+| 键 | 性质 | 处置 |
+| --- | --- | --- |
+| `[Other] Score Reporting Password=`（**有值，本文件已隐去**） | **凭据**（比赛比分上报密码） | **永不进共享层、永不写日志、永不进仓库**。合成时必须当作个人层原样保留 |
+| `[Configurer] RecentContest 1..3` | 含**绝对路径**（`C:\Users\Lenovo\...`）+ 时间戳 | 机器相关 → 归个人层（共享层的路径在别人机器上必然是错的） |
+| `[ExternalBroadcast] *` | `127.0.0.1:120xx` 端口 | 机器相关 → 归个人层 |
+| `[Multi User] MultiOp Mode` | 多机模式 | 待定（俱乐部若统一多机则属共享） |
+| `[Configurer] Contest Type / Contest NR / DXLog Name / CW Speed 1` | 比赛选择与日志库名 | 建议归**共享层**（俱乐部的统一参赛配置），但 `DXLog Name` 涉及每人的 DB 文件名，需注意 |
+
+## 13. 版本漂移（必须记进实现口径）
+
+证据来源是 **1.0.11031.0**，本机/俱乐部目标版是 **1.0.11469.0**。两版之间键可能增删改名。
+因此实现时**不能**假设"键名一定存在"，必须：
+1. 白名单用**段+键的模式匹配**（如 `[Port*] ComPortNum*`），而不是硬编码 8 份固定字符串；
+2. 合成后**校验匹配数**：白名单键在真实 ini 里**一个都没匹配上 → 拒绝合成并报错**（fail-closed），把"静默冲掉个人项"变成"响亮失败"。这条与我在选项 C 里说的安全网同型，但**现在有了真实键名，它只是防御版本漂移，不是替代证据**。
+
+## 14. 白名单草案（待 human 确认后再进代码）
+
+**个人层（白名单）——取本机值**
+- `[EntryWindow] Operator`
+- `[Port1]`–`[Port8]`：`ComPortNum*`、`PortSpeed*`、`PortStopBits*`、`DTRFunction*`、`RTSFunction*`、`RadioName*`、`RadioType*`、`IcomCode*`、`IsRadioPort*`、`AssociatedDigWndNr*`
+- `[Lpt1]`–`[Lpt3]`：同上族（后缀 9–11）
+- `[Winkey]` 全段
+- `[Other] Score Reporting Password`（凭据，且永不外发）
+- `[Configurer] RecentContest 1..3`
+- `[ExternalBroadcast]` 全段
+- **界面偏好（颜色/字体/窗口位置/`IsOpen`/`FontSizeAdjustments`/`Graphing`）** → **待 human 决策**，见 §15
+
+**共享层（取服务器下发值）**
+- 其余全部：`[Configurer]` 的 Contest Type/NR、`DXLog Name`、`CW Speed 1`、`[Multi User]`、`[RTC]`、以及（若决策为"界面统一"）界面偏好。
+
+**音频族**：**留空 + 挂账**（§11）。
+
+## 15. 待 human 拍板（两个，都与 AC 原文无关）
+
+1. **界面偏好算不算个人层？** 算 = 每人保留配色/布局/窗口习惯，俱乐部无法统一界面；不算 = 俱乐部强制统一，但成员窗口习惯被覆盖。D7 只列了呼号/串口/电台/音频/功率，**没提界面**。
+2. **音频设备怎么处理？** 首选：另有来源（比如你告诉我 N1MM 的声卡配置在哪个界面/文件里存）；备选：首版不含音频、挂新票；最差：按 D7 文义硬猜键名（我不建议，且 SPEC 禁猜）。
+
+## 16. 本轮明确没做的事
+
+- **没有**把这份 ini 拷进仓库或工作区（它含凭据与私人值）；只记录了 sha256 与**键名**。
+- **没有**把 `Score Reporting Password` 的值写进任何文件（本文件里已隐去）。
+- **没有**读 `DX grd_log.ini` / `OCEANIASSB grd_log.ini` 的内容（属比赛数据，与配置层无关）。
+- **没有**写实现代码；`src/Client/Config/**` 仍不存在。

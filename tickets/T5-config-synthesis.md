@@ -90,3 +90,24 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 `src/Client/Config/**` 与 `tests/Client.Tests/Config*` 目前**均不存在**（新建）——
 已核对 `src/Client/` 现有目录为 `Admin/Api/Enrollment/Installer/Security/Storage/Ui/Update/Versioning`。
 本票不碰既有的 `UpdateCheckLog`/计划任务代码（T15 已收口）。
+
+### 第二轮调查（2026-11-03 晚）：拿到另一台已配置机器的真实 ini → **白名单有了实测依据**
+
+来源：`N1MM Logger.ini`，5123 B / 330 行，sha256 `9306e267…c28dd5`，`[Other]LastVersionExecuted=` **1.0.11031.0**。
+全量键名清单与判据见 `.scratch/evidence/T5-ini-inventory.md` §8–§16。
+
+**三个候选族的实测落点（与 SPEC 5.6.1 的措辞不同，按实测为准）**：
+
+| 候选族 | 真名（**SPEC 里写的 `[Station]` / `[Radio*]` / `[Audio*]` 都不存在**） |
+| --- | --- |
+| 呼号/操作员 | `[EntryWindow] Operator` |
+| 串口 + 电台型号 | `[Port1]`–`[Port8]` 的 `ComPortNum*`/`PortSpeed*`/`PortStopBits*`/`DTRFunction*`/`RTSFunction*`/`RadioName*`/`RadioType*`/`IcomCode*`/`IsRadioPort*`/`AssociatedDigWndNr*`；`[Lpt1]`–`[Lpt3]` 同型；`[Winkey]` 全段 |
+| 音频设备 | **不存在**：全文与同时提供的另外 6 个文件里都没有任何音频设备键 |
+
+**因此本票实现口径（AC 原文未改）**：
+
+1. **白名单首版只覆盖两族**（操作员 + 串口/电台/LPT/Winkey）。**音频族挂账**：要么另找证据来源（N1MM 的声卡配置可能不在 ini 里），要么明确不在首版范围——需 human 拍板。
+2. **凭据纪律**：`[Other] Score Reporting Password` 是比赛上报密码。**永不进共享层、永不写日志、永不进仓库**；合成时按个人层原样保留。证据文件里该值已隐去。
+3. **机器相关键归个人层**：`[Configurer] RecentContest 1..3`（含 `C:\Users\<别人>\…` 绝对路径）、`[ExternalBroadcast]`（127.0.0.1 端口）。
+4. **版本漂移防护（硬性）**：证据来自 1.0.11031.0，目标版 1.0.11469.0。白名单必须用**段+键模式匹配**（`[Port*] ComPortNum*`），不许硬编码 8 份固定字节串；并且**白名单键在真实 ini 里一个都没匹配上 → 拒绝合成并报错**（fail-closed）。这条把"版本改名导致静默冲掉个人项"变成"响亮失败"。
+5. 界面偏好（颜色/字体/窗口位置/`IsOpen`/`FontSizeAdjustments`/`Graphing`）是否算个人层，仍待 human 一句话。

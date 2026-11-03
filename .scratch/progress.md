@@ -75,7 +75,7 @@
 
 | 票 | 状态 |
 |---|---|
-| **T5** | **前置只满足一半**（唯一剩余正式票）：N1MM 已于 2026-11-03 跑过一次，`N1MM Logger.ini` 已生成（2352 B / **43 section / 79 key**），但那是**首次运行骨架**——`[Station]` / `[Radio*]` / `[Audio*]` 三类候选**全不存在**，所以白名单**无法定稿**（SPEC 5.6.1 明文禁猜）。第一轮清单与缺口：`.scratch/evidence/T5-ini-inventory.md`。<br>**下一步要 human 做一次最小配置**（约 1 分钟）：N1MM → `Config` 端口/电台页选一个电台型号+串口 → `Config` 声卡页选设备 → 主窗 Callsign 输呼号回车 → 正常退出；然后重跑清单命令即可定稿白名单。<br>**另有一个待拍产品决策**：界面偏好（24 颜色 + 5 字体 + 窗口位置 + 33 个 `IsOpen`）算不算"个人层"——D7 列举的私有项只有呼号/串口/电台/音频/功率，**没提界面**。 |
+| **T5** | **白名单证据已到手**（唯一剩余正式票）：本机 ini 是首次运行骨架（43 段/79 键，无个人项）；2026-11-03 晚 human 提供了**另一台已配置机器**的真实 ini（5123 B / 330 行 / `LastVersionExecuted=1.0.11031.0` / sha256 `9306e267…`），实测落点已确认：操作员 = `[EntryWindow]Operator`、串口+电台 = `[Port1]`–`[Port8]`（`ComPortNum*`/`RadioName*`/`RadioType*`/`PortSpeed*`…）+ `[Lpt1]`–`[Lpt3]` + `[Winkey]`。**SPEC 里写的 `[Station]`/`[Radio*]`/`[Audio*]` 三个段名全都不存在**。<br>**剩余两个待 human 拍板（都不改 AC）**：①**音频设备在 ini 层面无落点**（全文 + 另外 6 个文件都没有音频键）——首版是否含音频？②界面偏好（颜色/字体/窗口位置/`IsOpen`）算不算个人层？<br>证据与白名单草案：`.scratch/evidence/T5-ini-inventory.md` §8–§16；票尾口径：`tickets/T5-config-synthesis.md`。 |
 
 ## T5 前置调查（2026-11-03，已完成第一轮）
 
