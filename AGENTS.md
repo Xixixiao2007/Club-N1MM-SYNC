@@ -8,6 +8,11 @@
 
 issue tracker 由 setup 在首次使用时配置（`docs/agents/issue-tracker.md`）；本仓库的"票"就落在 `tickets/T<n>-*.md`。
 
+**已知环境缺口**：本机 **没有** `implement` / `code-review` / `retro` 的 `SKILL.md`
+（`~/.dsh/.agent-presets/matt/skills/` 只装了 `ponytail` 与 `ticket-audit`）。所以"开始 flow 前先读 SKILL.md"这条门禁对这三个技能是**空转**的：
+按本文件 + 工作流正文 + 票尾「实施口径与理由」执行它们的契约即可，**不要停工等一个并不存在的文件**。
+（要根治：把这三个 SKILL.md 补进 preset 技能目录——需要写工作区之外，属需 human 放行的事。）
+
 ## 本机验证命令 —— 唯一的正确形态
 
 ```
@@ -33,7 +38,8 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 - `new HttpListener()` 在 PS 5.1 抛 `PlatformNotSupportedException` → 测试 stub 用 `TcpListener` / `LoopbackHttpServer`。
 - **bash 工具实为 PowerShell 5.1**：命令里**不能 `&&`**（用 `;`）；`$变量` 会被包装层吞掉；退出码看工具返回的 `[exit code: N]`。
 - dotnet 输出重定向到文件是 GBK 编码；要抓摘要行走管道（`Select-String`）。
-- 本机 N1MM `1.0.11469`，**从未运行过**（`N1MMLogger.ini` 未生成 → T5 卡在这）。
+- 本机 N1MM `1.0.11469`，**已运行过**（T5 前置调查时跑过一次）。`UserDir` 注册表键存在（`C:\Users\BH4GZK\Documents\N1MM Logger+`），
+  ini 已生成但只是**首运行骨架**（2352 B / 43 段 / 79 键，无任何个人项）→ 在本机跑真机配置合成会被 fail-closed **拒绝**，这是预期而非缺陷。
 - **取客户端 exe 的退出码（WinExe GUI 子系统）**：PowerShell 的 `&`/`$LASTEXITCODE` **等不到** GUI 程序（取不到退出码、输出晚于后续语句），`Start-Process` 在本沙箱还报 `Access is denied`。可靠做法是延迟展开：
   ```
   cmd.exe /d /v:on /c "src\Client\bin\Debug\net8.0-windows\ClubN1MM.Client.exe --check & echo EXITCODE=!ERRORLEVEL!"
@@ -43,6 +49,16 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 - **Task Scheduler XML 可以在本机做真 schema 校验（不注册、不写任务库）**：`ITaskService.NewTask(0)` 只分配内存定义对象，给 `ITaskDefinition.XmlText` 赋值时由**真 schema** 解析；全程不调 `RegisterTaskDefinition`。回读属性还能拿到解析器自己翻出来的枚举（`LogonType=3` = InteractiveToken、`RunLevel=0` = LeastPrivilege），比"文本里出现了这个词"强得多。
 - 同期实测：**生成的 Task 计划任务 XML 不要写 `<?xml ... encoding="UTF-8"?>` 声明** —— `XmlText` 走 UTF-16(BSTR) 通道，声明写 UTF-8 会被拒（`unable to switch the encoding`）。无声明 + 纯 ASCII 字节最稳；这很可能就是"schtasks 对 UTF-8 任务文件挑食"的根因。
 - 计划任务 XML 里两个 **schema 默认值是反的**，必须显式写 `false`，否则笔记本用电池时任务根本不会跑：`DisallowStartIfOnBatteries`、`StopIfGoingOnBatteries`。`CalendarTrigger` 还**必须**有 `<StartBoundary>`。
+- **Win32 `ReplaceFile`（.NET 的 `File.Replace`）在本机被拒**：`System.UnauthorizedAccessException: Access to the path is denied`
+  （工作区与 `%TEMP%` 都一样，且失败干净——目标文件不变、备份不生成）。同卷原子替换只能用 `File.Move(src, dst, overwrite: true)`
+  （即 `MoveFileEx(MOVEFILE_REPLACE_EXISTING)`）。要"先备份再原子替换"就拆两步：`File.Copy` 备份 → `File.Move` 覆盖；
+  备份路径**必须不存在**（重名要响亮失败，绝不能覆盖或删除既有备份）。T5 的 `PhysicalConfigFileSystem` 是现成实现。
+- **PowerShell 5.1 跑在 .NET Framework 上，凡是 .NET 8 的文件/编码 API 结论都不能由 PS 探针背书**。
+  实测坑：`[System.IO.File]::Move($src,$dst,$true)` 在 PS 5.1 报 `Cannot find an overload for "Move" and the argument count: "3"`
+  —— 那是**没有三参重载**，不是"操作失败"。要看 .NET 8 的真实行为，**写一条测试**（T5 的
+  `AC5_real_file_system_end_to_end_replaces_and_backs_up` 就是这么把"Move 可用"变成机器证据的）。
+- **N1MM 的真实 ini 文件名带空格**：`N1MM Logger.ini`（票面/SPEC 写的 `N1MMLogger.ini` 是抽象名，两者都要能处理）。
+  备份名 = `<实际命中的文件名>.bak-<yyyyMMddHHmmss>`，即真机上是 `N1MM Logger.ini.bak-…`。
 
 ## 票的纪律（踩过的坑）
 
@@ -50,7 +66,15 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 - **既有测试断言原则上不动**。若某个断言编码的是"当年未决的默认值"、而 human 现在拍板了，可以且只能改那一条，并在证据里显式列出、用全量通过证明没有第二条。
 - **禁区要机械核对**：`git status --porcelain -- <禁区路径>` 输出为空才算没越界。
 - **证据落 `.scratch/evidence/T<n>.md`**：AC 逐条对照 + 真实命令与退出码 + 取舍 + 明确没做的事 + 偏离清单。原始测试输出命名 `T<n>-test-output.log`（`.gitignore` 的 `.scratch/evidence/*.log` 会自动忽略它——**别用 `.txt` 绕过**）。
-- **计划先写** `.scratch/plans/T<n>.md`（看门狗靠文件变更判活）。
+- **计划先写** `.scratch/plans/T<n>.md`（看门狗靠文件变更判活）。Lead 审计划时**逐字读**：
+  内部自相矛盾（例如"编号顺序说 A 在 B 之前、末尾一句话又说 A 在 B 之后"）只有逐字读才抓得到，T5 就有一处。
+- **凡涉及 OS 级原语的票，计划门先做探针**：文件替换/备份、注册表读写、进程枚举、计划任务、提权、编码——
+  要求在计划里附一条 **≤10 行、可复跑**的探针（实测该原语在本机可用）与它的输出。
+  T5 的教训：`File.Replace` 在本机被拒这件事，是在**实现中段、24 条用例写完**后才发现的；
+  一条 2 分钟的探针本可以在计划门就把它变成设计输入。
+- **交接/证据里的"机械校验"节必须填实数**：`sha256` 清单、环境快照这类节若留着模板占位
+  （`（替换本行：path/to/artifact sha256:0000…）`），子会话就只能凭空核——要在交接正文里核对，
+  或在证据里写一句"该节为空，校验不可执行"。T5 的交接两份校验节都是占位，实际情况是正文给了 hash、我按正文核的。
 - 实现工人**不执行 git 命令**，提交由 Lead 做。
 
 ## 目录约定

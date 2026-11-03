@@ -97,6 +97,9 @@
   + 1 WARN（`src\Client\Config` 声明新建）——两条都在票尾与任务书里处置过，不是新发现。
 - **`dsh/tools/t5-whitelist-probe.ps1`**（**不入 git**）：白名单对真实 ini 的覆盖率探针（只输出计数与 `段|键` 名，不输出值）。
 - **`.scratch/retro/2026-11-03.md`**：7 条摩擦点 + 5 条环境建议（P1/P2 已落地）。
+- **`.scratch/retro/2026-11-03-T5.md`**（T5 收口后）：8 条摩擦点 + 7 条建议，**P1–P4 已落地**
+  （AGENTS.md 三条新事实 + 原语探针纪律 + 交接校验节纪律；体检脚本 FAIL→WARN 降级）。
+  待 human 定方向：P5 补 flow skill（需写工作区外）、P6 探针入库/并进体检。
 
 ## 环境硬事实（完整在 `AGENTS.md`；★ = T5 新增）
 

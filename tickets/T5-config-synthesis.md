@@ -135,7 +135,7 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 
 **交付物**：`src/Client/Config/**`（8 个文件：行模型 `IniDocument` / 白名单数据 `N1mmIniWhitelist` /
 文件系统边界 `IConfigFileSystem`+`PhysicalConfigFileSystem` / UserDir 定位 / 结局 `ConfigSynthesisOutcome` /
-编排 `ConfigSynthesisService`）+ 测试 `tests/Client.Tests/Config{IniTestKit,SynthesisTests}.cs`。
+编排 `ConfigSynthesisService`）+ 测试 `tests/Client.Tests/ConfigIniTestKit.cs` 与 `tests/Client.Tests/ConfigSynthesisTests.cs`。
 
 **客户端基线 178 → 206（+28 条，纯新增；既有测试文件一字未改）**；服务端 70 不变；
 强制全量重建 0 警 0 错。收口口径为三条命令（票面原写 `dotnet test --filter`，本机禁用）：
