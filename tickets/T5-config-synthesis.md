@@ -39,3 +39,54 @@ dotnet test tests/Client.Tests/Client.Tests.csproj --filter "FullyQualifiedName~
 ```
 
 **测试分层**：L1（用两份构造 ini 做单测）+ 真机一次合成。
+
+## 实施口径与理由（2026-11-03 前置调查后补记；**AC 原文未改**）
+
+### 前置调查第一轮结论：白名单仍不能定稿
+
+2026-11-03 本机已完成"让 N1MM 跑一次"，但产出的是一份**首次运行骨架 ini**
+（2352 B / 165 行 / **43 个 section / 79 个 key**）。逐条核对 SPEC 5.6.1 的三个候选族：
+
+| 候选族 | 实测 |
+| --- | --- |
+| 呼号/操作员（`[Station]`） | **不存在**（唯一命中 `MyCallSignColor` 是颜色键，不是呼号） |
+| 串口与电台型号（`[Radio*]`） | **不存在**（无 `[Radio*]`、无 `COM*`/`Baud`） |
+| 音频设备（`[Audio*]`） | **不存在**（无 `[Audio*]`、无 `SoundCard`/`Mixer`） |
+
+原因：操作员未打开过配置对话框、未建日志/未选比赛，所以这些"配置后才写盘"的段尚未生成。
+全量清单与复现命令见 **`.scratch/evidence/T5-ini-inventory.md`**。
+
+**按 SPEC 5.6.1，无实测依据不猜** —— 白名单一旦猜错，合成方向就反了（该保留的被共享层冲掉、
+该统一的被本机值覆盖）。所以本轮只交付清单，不交付白名单。
+
+**待补动作（人工，约 1 分钟）**：启动 N1MM → `Config` → 端口/电台页随便选一个电台型号与串口 →
+`Config` → 声卡页选播放/录音设备 → 主窗 Callsign 框输呼号回车 → 正常退出。预期出现
+`[Station]` / `[Radio…]` / `[Audio…]` / `[Digital…]` 等带值的段；随后重跑调查命令即可定稿。
+
+### 一个待 human 拍板的产品决策（真实 ini 到手后再定，不影响本轮）
+
+现有 79 个键里有 **33 个 `IsOpen`（子窗口开关）+ 24 个颜色 + 5 个字体 + 窗口位置尺寸**，
+即"界面偏好"。**D7 列举的私有项只有呼号/串口/电台/音频/功率，没提界面。**
+所以：界面偏好算不算"个人层"是一个产品决策 ——
+**算** = 每人保留自己的配色/布局，但俱乐部无法统一界面；**不算** = 俱乐部强制统一，但成员的窗口习惯会被覆盖。
+AC 原文对此中性，属于本票 AC 之外的口径，需 human 一句话。
+
+### 票面验证命令已过期（派活前必须替换）
+
+票面写的是 `dotnet test tests/Client.Tests/Client.Tests.csproj --filter "FullyQualifiedName~Config"` ——
+**本机禁用 `dotnet test`**（vstest testhost 启动即崩 `Win32Exception 5`，见 `AGENTS.md`）。
+开工时按仓库唯一正确形态：
+
+```
+dotnet build ClubN1MM.sln -m:1
+dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll
+dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
+```
+
+`--filter` 的等价能力要靠**用例命名约定**（`Config*` 类里的用例名带 AC 前缀），而不是测试框架的过滤参数。
+
+### 触摸集核对
+
+`src/Client/Config/**` 与 `tests/Client.Tests/Config*` 目前**均不存在**（新建）——
+已核对 `src/Client/` 现有目录为 `Admin/Api/Enrollment/Installer/Security/Storage/Ui/Update/Versioning`。
+本票不碰既有的 `UpdateCheckLog`/计划任务代码（T15 已收口）。
