@@ -34,6 +34,12 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 - **bash 工具实为 PowerShell 5.1**：命令里**不能 `&&`**（用 `;`）；`$变量` 会被包装层吞掉；退出码看工具返回的 `[exit code: N]`。
 - dotnet 输出重定向到文件是 GBK 编码；要抓摘要行走管道（`Select-String`）。
 - 本机 N1MM `1.0.11469`，**从未运行过**（`N1MMLogger.ini` 未生成 → T5 卡在这）。
+- **取客户端 exe 的退出码（WinExe GUI 子系统）**：PowerShell 的 `&`/`$LASTEXITCODE` **等不到** GUI 程序（取不到退出码、输出晚于后续语句），`Start-Process` 在本沙箱还报 `Access is denied`。可靠做法是延迟展开：
+  ```
+  cmd.exe /d /v:on /c "src\Client\bin\Debug\net8.0-windows\ClubN1MM.Client.exe --check & echo EXITCODE=!ERRORLEVEL!"
+  ```
+  **必须 `/v:on` + `!ERRORLEVEL!`**；用 `%ERRORLEVEL%` 会在**解析整行时**就展开，读到执行前的旧值（实测因此误判成 0，真值是 2）。
+- 客户端 `--check` 的 stdout 中文按控制台代码页（936）输出，UTF-8 读会乱码；脚本判定以**退出码**为准，`status:` / `reason:` 两行是 ASCII 可直接 grep。
 
 ## 票的纪律（踩过的坑）
 
