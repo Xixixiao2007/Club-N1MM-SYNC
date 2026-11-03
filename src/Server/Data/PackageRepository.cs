@@ -15,8 +15,26 @@ public sealed record Package(
     Guid UploadedBy,
     DateTimeOffset UploadedAt);
 
+/// <summary>包内的一份文件（<c>package_files</c> 表）。多文件分发单元（数据包）用它记住清单。</summary>
+public sealed record PackageFile(string Filename, string Sha256);
+
 public sealed class PackageRepository
 {
+    /// <summary>
+    /// **服务端自身**的上传者身份（T11 AC3）。服务端自抓的数据包没有真实设备，
+    /// 而 <c>packages.uploaded_by</c> 是 NOT NULL：
+    /// <list type="number">
+    ///   <item>不用 <see cref="Guid.Empty"/> —— 那会把「没有身份」伪装成一个合法 id，污染 packages 语义（T8 证据 §6.2）；</item>
+    ///   <item>不建 <c>devices</c> 行 —— 那会让 <c>GET /api/admin/devices</c> 多出一台幽灵设备，
+    ///         还会造出一个「管理员能撤销、撤销却不生效」的死控件；</item>
+    ///   <item>不放宽 NOT NULL —— <c>Schema</c> 只有 <c>CREATE TABLE IF NOT EXISTS</c>，
+    ///         既有库不会自动迁移，改约束会与线上库不一致。</item>
+    /// </list>
+    /// 因此用一个明显人工的固定值：全 1 段，读一眼就知道不是真设备。
+    /// 现状全仓没有一处把 <c>uploaded_by</c> 反解回 devices（无外键、无 join、面板不回显），代价为零。
+    /// </summary>
+    public static readonly Guid SystemUploaderId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+
     private readonly ISqliteEngine _database;
 
     public PackageRepository(ISqliteEngine database) => _database = database;
@@ -51,6 +69,58 @@ public sealed class PackageRepository
 
         return new Package(id, kind, version, sha256, size, filename, notes, state, uploadedBy, now);
     }
+
+    /// <summary>
+    /// 插入一条包**并**写下它的文件清单（同一事务：不允许出现"包在、清单缺"的中间态）。
+    /// 数据包（多文件分发单元）走这条路径。
+    /// </summary>
+    public Package InsertWithFiles(
+        PackageKind kind,
+        string version,
+        string sha256,
+        long size,
+        string filename,
+        string? notes,
+        IReadOnlyList<PackageFile> files,
+        Guid uploadedBy,
+        DateTimeOffset now,
+        PackageState state = PackageState.Draft)
+    {
+        Package? inserted = null;
+
+        _database.WithTransaction(() =>
+        {
+            inserted = Insert(kind, version, sha256, size, filename, notes, uploadedBy, now, state);
+            SetFiles(inserted.Id, files);
+        });
+
+        return inserted!;
+    }
+
+    /// <summary>写入/覆盖一个包的文件清单（按 <c>package_id, filename</c> 幂等）。</summary>
+    public void SetFiles(Guid packageId, IReadOnlyList<PackageFile> files)
+    {
+        foreach (var file in files)
+        {
+            _database.Execute(
+                """
+                INSERT INTO package_files (package_id, filename, sha256)
+                VALUES (@packageId, @filename, @sha256)
+                ON CONFLICT(package_id, filename) DO UPDATE SET sha256 = excluded.sha256;
+                """,
+                new SqlParam("packageId", packageId),
+                SqlParam.Text("filename", file.Filename),
+                SqlParam.Text("sha256", file.Sha256));
+        }
+    }
+
+    /// <summary>读一个包的文件清单（按 filename 稳定排序，供 <c>state.files[]</c> 用）。</summary>
+    public IReadOnlyList<PackageFile> ListFiles(Guid packageId) =>
+        _database.Query(
+                "SELECT filename, sha256 FROM package_files WHERE package_id = @packageId ORDER BY filename;",
+                new SqlParam("packageId", packageId))
+            .Select(row => new PackageFile(row.GetString("filename") ?? string.Empty, row.GetString("sha256") ?? string.Empty))
+            .ToList();
 
     public Package? FindById(Guid id)
     {

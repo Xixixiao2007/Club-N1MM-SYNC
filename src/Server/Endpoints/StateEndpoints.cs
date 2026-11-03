@@ -32,8 +32,17 @@ public static class StateEndpoints
                 : new PackageRef(program.Id, program.Version, program.Sha256, program.Size),
             Data: data is null
                 ? null
-                // 数据包的多文件清单（files[]）本票不做，先给空数组，见 .scratch/plans/T2.md §4
-                : new DataPackageRef(data.Id, data.Version, data.Sha256, data.Size, Array.Empty<string>()),
+                // T11 AC4：files[] 必须描述**被 pin 的这一代**（package_files），不能从 data_sources 的实时行派生 ——
+                // 否则刷新出新一代后，指针说 P、清单说 P2，客户端会装错字节（与 AC5 同一类错位）。
+                // 格式 `<filename> <sha256>` 是**暂定**契约：多文件如何打成一个下载单元另开票。
+                : new DataPackageRef(
+                    data.Id,
+                    data.Version,
+                    data.Sha256,
+                    data.Size,
+                    packages.ListFiles(data.Id)
+                        .Select(file => $"{file.Filename} {file.Sha256}")
+                        .ToList()),
             Configs: configs
                 .Select(package => new ConfigOption(package.Id, package.Version, package.Filename, package.Sha256))
                 .ToList(),

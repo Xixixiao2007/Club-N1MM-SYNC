@@ -50,6 +50,12 @@ internal sealed class ServerHarness : IAsyncDisposable
 
     public string DataDir { get; }
 
+    /// <summary>
+    /// 服务容器。T11 用它机械核对「服务真的注册进 DI 了」（AC1），
+    /// 而不是只证明"某处能 new 出来"。
+    /// </summary>
+    public IServiceProvider Services => _app.Services;
+
     /// <summary>截至目前服务端的控制台输出（含框架日志）。Kestrel 会在别的线程上写日志，故加锁。</summary>
     public string ConsoleText
     {
@@ -78,7 +84,17 @@ internal sealed class ServerHarness : IAsyncDisposable
         }
     }
 
-    public static async Task<ServerHarness> StartAsync(string? adminInviteCode = null)
+    /// <summary>
+    /// 启动一个进程内服务端。
+    /// <paramref name="configure"/> 在 <see cref="ServerApp.Build"/> 装配**之前**执行，
+    /// 供测试替换/追加服务（T11 用它注入 stub <see cref="HttpClient"/>）。
+    /// <paramref name="extraArgs"/> 原样追加到启动参数：需要影响 <see cref="ServerOptions"/>
+    /// 的配置（如数据源 URL）走这里，而不是 configure —— 组合根的读取顺序不因测试而改。
+    /// </summary>
+    public static async Task<ServerHarness> StartAsync(
+        string? adminInviteCode = null,
+        Action<WebApplicationBuilder>? configure = null,
+        params string[] extraArgs)
     {
         var dataDir = Path.Combine(Path.GetTempPath(), "clubn1mm-t2-" + Guid.NewGuid().ToString("n"));
         Directory.CreateDirectory(dataDir);
@@ -99,10 +115,12 @@ internal sealed class ServerHarness : IAsyncDisposable
             args.Add(adminInviteCode);
         }
 
+        args.AddRange(extraArgs);
+
         WebApplication? app = null;
         try
         {
-            app = ServerApp.Build(args.ToArray());
+            app = ServerApp.Build(args.ToArray(), configure);
             await app.StartAsync();
 
             var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();

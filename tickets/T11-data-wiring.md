@@ -43,3 +43,33 @@ dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll
 - 不做客户端数据版本显示（另开票）
 - 不引入真实外网请求到测试（用现有 `StubHttpServer`）
 - 不用 `dotnet test`、不执行 git 命令
+
+---
+
+## 实施口径与理由（AC3 要求「写在票内」的那一节；上面 AC 原文未改）
+
+1. **`uploaded_by` 选「预留固定 GUID」，不建 devices 行、不放宽约束。**
+   取值 `PackageRepository.SystemUploaderId = 11111111-1111-4111-8111-111111111111`（明显人工、非 `Guid.Empty`），语义是「本服务端自己」。
+   - 不建 devices 行：那台幽灵设备会被 `GET /api/admin/devices` 列出，并**打破既有断言** `AdminFlowsTests:148`（=2 台设备，AC6 禁止改断言），还会造出「能撤销、撤销不生效」的死控件。
+   - 不放宽 NOT NULL：`Schema` 只有 `CREATE TABLE IF NOT EXISTS`（本票不引入迁移框架），既有库不会迁移，改约束会与线上库不一致；packages 也会失去「每个包都有来源」的不变式。
+   - 现状全仓没有一处把 `uploaded_by` 反解回 devices（无外键、无 join、面板不回显），代价为零。
+
+2. **数据包 = 「两份文件组成的一个分发单元」，落一条 `kind=data` 行。**
+   `kind=data` 只有一个推荐指针（SPEC §3.1）；按文件各落一条会让另一份永远指不到、在 `state` 里彻底不可见。
+   单元摘要 `sha256` 是对两份文件 `filename:sha256` 做域分隔哈希（`clubn1mm:data-unit:v1` 前缀），不是任何单份文件的 sha；同样的两份内容 → 同一代包（幂等命中，不重复落行）。包内清单落到新表 `package_files`，与包行同一事务。
+
+3. **`files[]` 从被 pin 的那一代包派生**（`package_files`），**不**从实时 `data_sources` 派生。
+   否则「pin 了 P、又刷新出 P2」时指针说 P、清单说 P2，客户端会装错字节（与 AC5 同一类错位，只是发生在刷新成功的路径上）。
+   每项格式 `<filename> <sha256>`，**暂定**（下载契约另开票）。
+
+4. **AC2 状态回 `new / unchanged / rejected / failed` 四个值**（票面只列前三个）。
+   `DataRefreshStatus.Failed` 是 T8 已有的第四态；丢掉它，调用方无法区分「上游挂了（环境问题、可重试）」与「内容不合规（数据问题）」，AC5 的两条分支也就无法分开证明。词表与 `data.fetch` 审计一致。
+
+5. **偏离（已在证据里单列）：AC3 字面「内容有变即落一条」→ 实际「两份都齐才落一条」。**
+   半套数据包会让客户端 pin 到一个残缺单元（`files[]` 只有一项）。第一次单份刷新只更新 `data_sources` 并在响应里给 `package_id=null`，补齐第二份时一次性组装。
+   配套：内容未变的分支也会幂等组装一次，用来补齐「T8 时期已抓过、升级上来的库没有 packages 行」的情况（有专门用例）。
+
+6. **额外加两个审计动作**（票面未要求）：`data.package`（新落一代包：包 id/版本/单元 sha256/清单/上传者哨兵）、`data.refresh`（管理员触发：谁、选了哪几份、各自结局、包 id）。逐份抓取细节仍在 `data.fetch`。
+
+7. **`ServerApp` 的 `configure` 与 `FromConfiguration` 先后顺序未动**：URL 用启动参数 `--data-cty-url/--data-scp-url` 进入 `ServerOptions`，`configure` 只用于注入 stub `HttpClient`。
+

@@ -46,6 +46,17 @@ public static class Schema
             package_id    TEXT NOT NULL
         );
 
+        -- T11（AC3/AC4）：一个包**内**的文件清单。数据包是「两份文件组成的一个分发单元」，
+        -- 清单必须跟着包走（而不是从 data_sources 的实时行派生），否则 pin 后被刷新会让
+        -- 指针说 P、清单说 P2 —— 同一类错位正是 AC5 要防的。
+        -- 幂等新增表：既有库执行 CREATE TABLE IF NOT EXISTS 即可，不给既有表加列。
+        CREATE TABLE IF NOT EXISTS package_files (
+            package_id    TEXT NOT NULL,
+            filename      TEXT NOT NULL,
+            sha256        TEXT NOT NULL,
+            PRIMARY KEY (package_id, filename)
+        );
+
         CREATE TABLE IF NOT EXISTS settings (
             key           TEXT PRIMARY KEY,
             value         TEXT NOT NULL

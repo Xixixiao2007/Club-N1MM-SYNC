@@ -52,7 +52,19 @@ public static class ServerApp
         builder.Services.AddSingleton<PackageRepository>();
         builder.Services.AddSingleton<SettingsRepository>();
         builder.Services.AddSingleton<AuditRepository>();
+        builder.Services.AddSingleton<DataSourcesRepository>();
         builder.Services.AddSingleton(TimeProvider.System);
+
+        // T11 AC1：抓取引擎进 DI（T8 只交付了引擎，没有注册）。HttpClient 从容器**可选**取：
+        // 测试可注入 stub 客户端；生产没人注册 → null → 服务自建并按需释放。
+        builder.Services.AddSingleton(serviceProvider => new DataPackageService(
+            serviceProvider.GetRequiredService<ServerOptions>(),
+            serviceProvider.GetRequiredService<DataSourcesRepository>(),
+            serviceProvider.GetRequiredService<BlobStore>(),
+            serviceProvider.GetRequiredService<AuditRepository>(),
+            serviceProvider.GetRequiredService<TimeProvider>(),
+            serviceProvider.GetRequiredService<PackageRepository>(),
+            serviceProvider.GetService<HttpClient>()));
 
         configure?.Invoke(builder);
 
@@ -71,6 +83,9 @@ public static class ServerApp
         app.MapStateEndpoints();
         app.MapPackageEndpoints();
         app.MapAdminEndpoints();
+
+        // T11 AC2：管理员触发的数据刷新（D17 的两份数据）
+        app.MapDataEndpoints();
 
         return app;
     }
