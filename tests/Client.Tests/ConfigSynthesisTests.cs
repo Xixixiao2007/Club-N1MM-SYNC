@@ -1,0 +1,644 @@
+using System.Text;
+using ClubN1MM.Client.Config;
+using ClubN1MM.Client.Installer;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace ClubN1MM.Client.Tests;
+
+/// <summary>
+/// T5 — 配置合成（共享层 + 个人层 → 生效 ini）的逐 AC 判定。
+///
+/// <para>票面 AC 原文未改；实现口径见票尾「实施口径与理由」与 `.scratch/plans/T5.md` §10（Lead 已裁定）。
+/// 用例名以 <c>AC1_</c>…<c>AC6_</c> / <c>Guard_</c> 开头 —— 本机禁用 `dotnet test --filter`，
+/// 所以"按 AC 找用例"靠命名约定。</para>
+///
+/// <para>铁律：fixture 全是构造字符串；**不读真注册表、不碰真实 N1MM ini、不启停 N1MM 进程**。</para>
+/// </summary>
+[TestClass]
+public sealed class ConfigSynthesisTests
+{
+    /// <summary>注入时钟：备份时间戳逐字断言用，且与运行机时区无关。</summary>
+    private static readonly DateTime FixedNow = new(2026, 11, 3, 12, 0, 0);
+
+    private const string FixedStamp = "20261103120000";
+
+    // ---------------------------------------------------------------- AC1
+
+    [TestMethod]
+    public void AC1_whitelist_keys_take_local_values()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        // 操作员（共享层给了不同值，不得覆盖）
+        StringAssert.Contains(text, "Operator=" + ConfigIniText.PersonalOperator, text);
+        Assert.IsFalse(text.Contains("Operator=" + ConfigIniText.SharedOperator, StringComparison.Ordinal),
+            "共享层的操作员覆盖了本机值：" + text);
+
+        // 串口 + 电台
+        StringAssert.Contains(text, "ComPortNum1=3", text);
+        StringAssert.Contains(text, "PortSpeed1=9600", text);
+        StringAssert.Contains(text, "RadioName1=Kenwood TS-590", text);
+
+        // 界面偏好 + 窗口几何 + 机器足迹
+        StringAssert.Contains(text, "CQColor=111", text);
+        StringAssert.Contains(text, "Left=10", text);
+        StringAssert.Contains(text, "IsOpen=True", text);
+        StringAssert.Contains(text, "LastVersionExecuted=1.0.11469.0", text);
+
+        // 机器相关（绝对路径必须留本机的）
+        StringAssert.Contains(text, "RecentContest 1=" + ConfigIniText.PersonalRecentContest, text);
+    }
+
+    [TestMethod]
+    public void AC1_whitelist_key_missing_locally_keeps_shared_entry()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        // 本机没有 [Winkey]，共享层的 Winkey 键属白名单 → 退化情形：保留共享层那条
+        StringAssert.Contains(text, "[Winkey]", text);
+        StringAssert.Contains(text, "Winkey UsePot=1", text);
+        StringAssert.Contains(text, "Winkey2RTTYPort=2", text);
+        CollectionAssert.Contains(outcome.AddedSections.ToArray(), "Winkey");
+    }
+
+    // ---------------------------------------------------------------- AC2
+
+    [TestMethod]
+    public void AC2_non_whitelist_keys_take_shared_values()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        StringAssert.Contains(text, "Contest Type=CN-CLUB", text);
+        StringAssert.Contains(text, "Contest NR=42", text);
+        StringAssert.Contains(text, "DXLog Name=CNCLUB", text);
+        StringAssert.Contains(text, "CW Speed 1=28", text);
+        StringAssert.Contains(text, "MultiOp Mode=Single", text);
+        StringAssert.Contains(text, "UTC Offset=8", text);
+
+        Assert.IsFalse(text.Contains("Contest Type=DX-SHARED-BASELINE", StringComparison.Ordinal),
+            "非白名单键没有取共享层值：" + text);
+        Assert.IsFalse(text.Contains("Contest NR=00", StringComparison.Ordinal),
+            "非白名单键没有取共享层值：" + text);
+    }
+
+    [TestMethod]
+    public void AC2_local_only_non_whitelist_keys_are_dropped()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        Assert.IsFalse(text.Contains("LocalOnlyThing", StringComparison.Ordinal),
+            "本机独有的非白名单键没被丢弃（隔离失效）：" + text);
+        Assert.AreEqual(1, outcome.KeysDropped, "丢弃计数不对");
+    }
+
+    [TestMethod]
+    public void AC2_non_whitelist_key_set_equals_shared_key_set()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+
+        var fromShared = NonPersonalKeySet(ConfigIniText.Shared());
+        var inResult = NonPersonalKeySet(File.ReadAllText(layout.LocalIniPath));
+
+        CollectionAssert.AreEquivalent(fromShared.ToArray(), inResult.ToArray(),
+            "结果里的非白名单键集合应等于共享层键集合（除此之外一律不许有）");
+    }
+
+    [TestMethod]
+    public void AC2_shared_only_sections_are_appended_in_shared_order()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+
+        CollectionAssert.AreEqual(new[] { "Winkey", "Multi User", "RTC" }, outcome.AddedSections.ToArray(),
+            "新增段必须按共享层顺序追加");
+
+        var text = File.ReadAllText(layout.LocalIniPath);
+        Assert.IsTrue(text.IndexOf("[Winkey]", StringComparison.Ordinal) < text.IndexOf("[Multi User]", StringComparison.Ordinal), text);
+        Assert.IsTrue(text.IndexOf("[Multi User]", StringComparison.Ordinal) < text.IndexOf("[RTC]", StringComparison.Ordinal), text);
+    }
+
+    // ---------------------------------------------------------------- AC3
+
+    [TestMethod]
+    public void AC3_backup_name_is_existing_file_name_plus_bak_timestamp()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root); // 真机文件名：N1MM Logger.ini（带空格）
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        Assert.AreEqual(layout.LocalIniPath + ".bak-" + FixedStamp, outcome.BackupPath,
+            "备份名必须由**实际命中的本机文件名**推导");
+        Assert.IsTrue(File.Exists(outcome.BackupPath), "备份文件没落盘");
+        Assert.AreEqual(layout.LocalText, File.ReadAllText(outcome.BackupPath!), "备份内容必须等于合成前的原文件");
+    }
+
+    [TestMethod]
+    public void AC3_backup_name_uses_ticket_literal_when_file_is_unspaced()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root, ConfigSynthesisService.DefaultIniFileName); // 票面字面名
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        Assert.AreEqual(layout.LocalIniPath + ".bak-" + FixedStamp, outcome.BackupPath);
+        Assert.AreEqual("N1MMLogger.ini.bak-" + FixedStamp, Path.GetFileName(outcome.BackupPath!),
+            "无空格文件名时备份名应正好是票面字面形式");
+    }
+
+    [TestMethod]
+    public void AC3_backup_name_collision_gets_suffix()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        // 同一秒的已有备份（固定时钟下第二次合成必然撞名）
+        var firstBackup = layout.LocalIniPath + ".bak-" + FixedStamp;
+        File.WriteAllText(firstBackup, "OLD-BACKUP");
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        Assert.AreEqual(firstBackup + "-2", outcome.BackupPath, "备份名冲突时必须顺延，不得覆盖旧备份");
+        Assert.AreEqual("OLD-BACKUP", File.ReadAllText(firstBackup), "旧备份被覆盖了");
+        Assert.AreEqual(layout.LocalText, File.ReadAllText(outcome.BackupPath!));
+    }
+
+    // ---------------------------------------------------------------- AC4
+
+    [TestMethod]
+    public void AC4_running_n1mm_refuses_and_touches_nothing()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var checker = new FakeProcessChecker { Running = "N1MMLogger.net" };
+        var files = new TrackingConfigFileSystem { RejectMutations = true };
+
+        var outcome = Synthesize(layout, checker: checker, files: files);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Refused, outcome.Status, outcome.Message);
+        Assert.AreEqual(ConfigSynthesisReason.N1mmRunning, outcome.Reason);
+        StringAssert.Contains(outcome.Message, "关闭", "提示必须要求关闭 N1MM");
+        Assert.IsNull(outcome.BackupPath, "拒绝时不该产生备份");
+
+        Assert.AreEqual(0, files.Mutations.Count,
+            "拒绝合成时一次文件变更都不许发生：" + string.Join(" | ", files.Mutations));
+        Assert.AreEqual(layout.LocalText, File.ReadAllText(layout.LocalIniPath), "原文件被改动了");
+        Assert.AreEqual(0, ConfigFileInspection.BackupFiles(layout.UserDirectory).Length, "多出了备份文件");
+        Assert.AreEqual(0, ConfigFileInspection.TempFiles(layout.UserDirectory).Length, "多出了临时文件");
+    }
+
+    // ---------------------------------------------------------------- AC5
+
+    [TestMethod]
+    public void AC5_write_is_atomic_backup_created_and_no_temp_left()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+
+        // 目标文件已是合成结果，备份里是合成前原文
+        Assert.AreEqual(layout.LocalText, File.ReadAllText(outcome.BackupPath!), "备份必须等于合成前原文件");
+        var written = File.ReadAllText(layout.LocalIniPath);
+        StringAssert.Contains(written, "Contest Type=CN-CLUB", written);
+
+        Assert.AreEqual(0, ConfigFileInspection.TempFiles(layout.UserDirectory).Length, "临时文件没被清理");
+    }
+
+    [TestMethod]
+    public void AC5_failure_while_writing_temp_leaves_original_intact()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var files = new TrackingConfigFileSystem { FailOnWrite = true };
+        var outcome = Synthesize(layout, files: files);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Failed, outcome.Status, outcome.Message);
+        Assert.AreEqual(ConfigSynthesisReason.WriteFailed, outcome.Reason);
+        Assert.AreEqual(layout.LocalText, File.ReadAllText(layout.LocalIniPath), "写失败时原文件必须完好");
+        Assert.IsNull(outcome.BackupPath, "写都没成功，不该有备份");
+        Assert.AreEqual(0, ConfigFileInspection.TempFiles(layout.UserDirectory).Length, "临时文件没被清理");
+        Assert.AreEqual(0, ConfigFileInspection.BackupFiles(layout.UserDirectory).Length, "失败后不该留下备份");
+    }
+
+    [TestMethod]
+    public void AC5_failure_while_replacing_leaves_original_intact_and_cleans_temp()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var files = new TrackingConfigFileSystem { FailOnReplace = true };
+        var outcome = Synthesize(layout, files: files);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Failed, outcome.Status, outcome.Message);
+        Assert.AreEqual(ConfigSynthesisReason.WriteFailed, outcome.Reason);
+        Assert.AreEqual(layout.LocalText, File.ReadAllText(layout.LocalIniPath), "替换失败时原文件必须完好");
+        Assert.IsNull(outcome.BackupPath, "替换没成功，不该声称有备份");
+        Assert.AreEqual(0, ConfigFileInspection.TempFiles(layout.UserDirectory).Length,
+            "替换失败后临时文件没被清理：" + string.Join(",", ConfigFileInspection.TempFiles(layout.UserDirectory)));
+        Assert.AreEqual(0, ConfigFileInspection.BackupFiles(layout.UserDirectory).Length, "替换失败后不该留下备份");
+    }
+
+    /// <summary>
+    /// 真文件系统 + 真临时目录的端到端 Replace（**不注入任何假实现**）。
+    ///
+    /// <para>它把一条本机环境事实变成**可复跑的机器事实**：本机 <c>File.Replace</c>（Win32 <c>ReplaceFile</c>）
+    /// 被拒（见 `.scratch/plans/T5.md` §11），所以实现改用"copy→backup + File.Move(overwrite:true)"；
+    /// 这条用例证明该替代路径在本机**真的**能备份 + 原子换上 + 消耗掉临时文件。
+    /// 若它红了，说明 Move 原语在本机也不可用 —— 那时必须停手上报，不能绕过。</para>
+    /// </summary>
+    [TestMethod]
+    public void AC5_real_file_system_end_to_end_replaces_and_backs_up()
+    {
+        using var root = new ConfigTempRoot();
+        var directory = root.Combine("fs");
+        Directory.CreateDirectory(directory);
+
+        var fileSystem = PhysicalConfigFileSystem.Instance;
+        var target = Path.Combine(directory, "N1MM Logger.ini");
+        var temporary = target + ConfigSynthesisService.TemporaryFileSuffix;
+        var backup = target + ".bak-" + FixedStamp;
+
+        fileSystem.WriteAllText(target, "OLD-CONTENT");
+        fileSystem.WriteAllText(temporary, "NEW-CONTENT");
+
+        fileSystem.Replace(temporary, target, backup);
+
+        Assert.IsTrue(fileSystem.FileExists(backup), "备份没落盘");
+        Assert.AreEqual("OLD-CONTENT", fileSystem.ReadAllText(backup), "备份内容必须等于替换前的原文件");
+        Assert.AreEqual("NEW-CONTENT", fileSystem.ReadAllText(target), "目标文件必须是新内容");
+        Assert.IsFalse(fileSystem.FileExists(temporary), "临时文件应已被原子改名消耗掉");
+    }
+
+    /// <summary>
+    /// 失败路径（copy 已成功、move 失败）：刚建的备份必须被删掉，目标文件不受影响。
+    /// 用"源文件不存在"制造 Move 失败 —— 这样 copy 一定成功，专测清理分支（不靠时序赌博）。
+    /// </summary>
+    [TestMethod]
+    public void AC5_move_failure_removes_the_backup_it_just_made()
+    {
+        using var root = new ConfigTempRoot();
+        var directory = root.Combine("fs");
+        Directory.CreateDirectory(directory);
+
+        var fileSystem = PhysicalConfigFileSystem.Instance;
+        var target = Path.Combine(directory, "N1MM Logger.ini");
+        var missingSource = Path.Combine(directory, "does-not-exist" + ConfigSynthesisService.TemporaryFileSuffix);
+        var backup = target + ".bak-" + FixedStamp;
+
+        fileSystem.WriteAllText(target, "OLD-CONTENT");
+
+        Assert.ThrowsException<FileNotFoundException>(() => fileSystem.Replace(missingSource, target, backup));
+
+        Assert.IsFalse(fileSystem.FileExists(backup), "替换失败后不该留下备份垃圾");
+        Assert.AreEqual("OLD-CONTENT", fileSystem.ReadAllText(target), "替换失败后目标文件必须未被改动");
+    }
+
+    /// <summary>
+    /// **复核缺陷 1**：备份路径**已存在**时必须响亮失败，且那个既有备份一个字节都不许动 ——
+    /// 它是"合成前原文件"的唯一副本（AC3 的安全网）。
+    ///
+    /// <para>打在物理实现接缝上：服务层的 <c>NextBackupPath</c> 永远避开重名，
+    /// 真实风险是**并发/其它调用方**已经写了一份，所以只有直接测
+    /// <see cref="PhysicalConfigFileSystem.Replace"/> 才钉得住。</para>
+    /// </summary>
+    [TestMethod]
+    public void AC5_preexisting_backup_is_never_deleted()
+    {
+        using var root = new ConfigTempRoot();
+        var directory = root.Combine("fs");
+        Directory.CreateDirectory(directory);
+
+        var fileSystem = PhysicalConfigFileSystem.Instance;
+        var target = Path.Combine(directory, "N1MM Logger.ini");
+        var source = Path.Combine(directory, "new" + ConfigSynthesisService.TemporaryFileSuffix);
+        var backup = target + ".bak-" + FixedStamp;
+
+        fileSystem.WriteAllText(target, "OLD-CONTENT");
+        fileSystem.WriteAllText(source, "NEW-CONTENT");
+        fileSystem.WriteAllText(backup, "PRE-EXISTING-BACKUP");
+
+        Assert.ThrowsException<IOException>(() => fileSystem.Replace(source, target, backup));
+
+        Assert.AreEqual("PRE-EXISTING-BACKUP", fileSystem.ReadAllText(backup), "既有备份被覆盖或删除了");
+        Assert.AreEqual("OLD-CONTENT", fileSystem.ReadAllText(target), "备份重名时目标文件必须未被改动");
+        Assert.IsTrue(fileSystem.FileExists(source), "替换没发生，源（临时）文件应仍在");
+    }
+
+    /// <summary>
+    /// **复核缺陷 2**：临时文件名每次唯一（并发下两个实例不会写同一个临时文件）。
+    /// 顺序跑两次（同目录、同固定时钟），断言两次用的临时路径不同、都带 <c>.tmp</c>、跑完不留任何 <c>.tmp</c>。
+    /// </summary>
+    [TestMethod]
+    public void AC5_temp_file_name_is_unique_per_run()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+        var files = new TrackingConfigFileSystem();
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, Synthesize(layout, files: files).Status);
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, Synthesize(layout, files: files).Status);
+
+        var tempWrites = files.Mutations
+            .Where(mutation => mutation.StartsWith("write:", StringComparison.Ordinal))
+            .Select(mutation => mutation["write:".Length..])
+            .Where(path => path.EndsWith(ConfigSynthesisService.TemporaryFileSuffix, StringComparison.Ordinal))
+            .ToList();
+
+        Assert.AreEqual(2, tempWrites.Count, "每次合成应各写一个临时文件：" + string.Join(" | ", tempWrites));
+        Assert.AreNotEqual(tempWrites[0], tempWrites[1], "两次合成都用了同一个临时文件名（并发会互相踩）");
+        Assert.AreEqual(0, ConfigFileInspection.TempFiles(layout.UserDirectory).Length, "临时文件没被清理");
+    }
+
+    // ---------------------------------------------------------------- AC6
+
+    [TestMethod]
+    public void AC6_missing_userdir_registry_falls_back_with_hint()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        // 注入"注册表里没有 UserDir"（真注册表一律不读）
+        var locator = new N1mmUserDirectoryLocator(
+            readRegistryUserDir: () => null,
+            fallbackDirectory: () => layout.UserDirectory);
+
+        var outcome = Synthesize(layout, locator: locator);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        Assert.IsFalse(outcome.UserDirectoryFromRegistry, "应标记为回退目录");
+        Assert.AreEqual(layout.UserDirectory, outcome.UserDirectory);
+        StringAssert.Contains(outcome.Message, N1mmUserDirectoryLocator.RunOnceHint,
+            "回退时必须提示 N1MM 需先运行一次");
+    }
+
+    [TestMethod]
+    public void AC6_registry_userdir_is_used_when_present()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var locator = new N1mmUserDirectoryLocator(readRegistryUserDir: () => layout.UserDirectory);
+
+        var outcome = Synthesize(layout, locator: locator);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        Assert.IsTrue(outcome.UserDirectoryFromRegistry);
+        Assert.AreEqual(layout.UserDirectory, outcome.UserDirectory);
+    }
+
+    [TestMethod]
+    public void AC6_fallback_directory_shape_is_documents_n1mm_logger_plus()
+    {
+        var expected = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Documents",
+            "N1MM Logger+");
+
+        Assert.AreEqual(expected, N1mmUserDirectoryLocator.DefaultFallbackDirectory(),
+            "回退目录必须是 %USERPROFILE%\\Documents\\N1MM Logger+");
+    }
+
+    // --------------------------------------------------------------- Guard
+
+    [TestMethod]
+    public void Guard_whitelist_zero_matches_refuses_without_writing()
+    {
+        using var root = new ConfigTempRoot();
+
+        // 本机 ini 只有非白名单键 → 白名单命中 0（版本漂移 / N1MM 尚未配置）
+        var local = "[Configurer]\r\nContest Type=OnlyNonWhitelist\r\nContest NR=1\r\n";
+        var layout = new ConfigLayout(root, localText: local);
+        var files = new TrackingConfigFileSystem { RejectMutations = true };
+
+        var outcome = Synthesize(layout, files: files);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Refused, outcome.Status, outcome.Message);
+        Assert.AreEqual(ConfigSynthesisReason.WhitelistNotMatched, outcome.Reason);
+        Assert.AreEqual(0, outcome.PersonalKeyMatches, "命中数要能从结果里读到");
+        StringAssert.Contains(outcome.Message, "0", "Message 里必须写出命中数 0");
+        Assert.AreEqual(0, files.Mutations.Count, "fail-closed 时一次文件变更都不许发生");
+    }
+
+    [TestMethod]
+    public void Guard_matched_count_is_reported_in_outcome()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        Assert.AreEqual(10, outcome.PersonalKeyMatches,
+            "本机 fixture 的白名单命中数应为 10（逐行计数，供版本漂移观测）");
+    }
+
+    [TestMethod]
+    public void Guard_shared_password_never_reaches_result()
+    {
+        using var root = new ConfigTempRoot();
+
+        // 本机没有凭据键，共享层有 → 结果里连键都不许出现（凭据纪律）
+        var layout = new ConfigLayout(root, localText: ConfigIniText.LocalWithoutPassword());
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        Assert.IsFalse(text.Contains("Score Reporting Password", StringComparison.Ordinal),
+            "共享层的凭据键被补进了结果：" + text);
+        Assert.IsFalse(text.Contains(ConfigIniText.SharedPassword, StringComparison.Ordinal), "共享层凭据值泄漏");
+        Assert.IsFalse(text.Contains(ConfigIniText.PersonalPassword, StringComparison.Ordinal), "本机凭据值不该出现（本机 fixture 本就没这行）");
+    }
+
+    [TestMethod]
+    public void Guard_no_key_value_ever_enters_log_or_message()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var logs = new List<string>();
+        var outcome = Synthesize(layout, log: logs.Add);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+
+        var texts = new List<string> { outcome.Message, outcome.Describe() };
+        texts.AddRange(logs);
+
+        string[] forbidden =
+        [
+            ConfigIniText.PersonalPassword,
+            ConfigIniText.SharedPassword,
+            ConfigIniText.PersonalOperator,
+            ConfigIniText.SharedOperator,
+            "CN-CLUB",
+            "Kenwood TS-590",
+        ];
+
+        foreach (var text in texts)
+        {
+            foreach (var value in forbidden)
+            {
+                Assert.IsFalse(text.Contains(value, StringComparison.Ordinal),
+                    $"日志/提示里出现了键值（{value}）：{text}");
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Guard_line_order_comments_and_blank_lines_are_preserved()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        // 本机注释、段头、空行逐字节保留（开头这几行完全不该被动）
+        StringAssert.StartsWith(text,
+            "; T5 synthetic personal layer\r\n[EntryWindow]\r\nOperator=" + ConfigIniText.PersonalOperator + "\r\n\r\n[Configurer]\r\n",
+            text);
+
+        // 共享层的注释不搬
+        Assert.IsFalse(text.Contains("shared layer comment", StringComparison.Ordinal),
+            "共享层注释不该出现在结果里");
+
+        // 段的相对顺序仍是本机顺序（新增段追加到末尾）
+        string[] order =
+        [
+            "[EntryWindow]", "[Configurer]", "[Port1]", "[ApplicationColors]",
+            "[Log]", "[Other]", "[Winkey]", "[Multi User]", "[RTC]",
+        ];
+
+        var last = -1;
+        foreach (var marker in order)
+        {
+            var at = text.IndexOf(marker, StringComparison.Ordinal);
+            Assert.IsTrue(at > last, $"段顺序被改动了：{marker}（{at} <= {last}）");
+            last = at;
+        }
+    }
+
+    [TestMethod]
+    public void Guard_spaced_ini_wins_when_both_candidates_exist()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root); // 带空格那个（真机活文件）
+
+        // 再放一个票面字面名的文件，值不同 —— 用来证明读到的是哪一个
+        var unspaced = Path.Combine(layout.UserDirectory, ConfigSynthesisService.DefaultIniFileName);
+        File.WriteAllText(unspaced, ConfigIniText.Local("UNSPACED-CALL"), new UTF8Encoding(false));
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        Assert.AreEqual(layout.LocalIniPath, outcome.IniPath, "两个候选都在时必须选带空格的真机文件名");
+        var text = File.ReadAllText(layout.LocalIniPath);
+        StringAssert.Contains(text, "Operator=" + ConfigIniText.PersonalOperator, text);
+        Assert.IsFalse(text.Contains("UNSPACED-CALL", StringComparison.Ordinal), "读错了文件：" + text);
+    }
+
+    [TestMethod]
+    public void Guard_missing_local_ini_refuses_with_run_once_hint()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root, writeLocal: false);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Refused, outcome.Status, outcome.Message);
+        Assert.AreEqual(ConfigSynthesisReason.LocalIniMissing, outcome.Reason);
+        StringAssert.Contains(outcome.Message, N1mmUserDirectoryLocator.RunOnceHint, outcome.Message);
+        Assert.AreEqual(0, ConfigFileInspection.BackupFiles(layout.UserDirectory).Length);
+    }
+
+    [TestMethod]
+    public void Guard_non_utf8_local_ini_refuses_instead_of_writing_garbage()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root);
+
+        // GBK 字节（0xB1 0xE0 是非法 UTF-8 起始/延续序列）：绝不能被当成 UTF-8 读进来再写回去
+        byte[] garbage = [0xB1, 0xE0, 0x3D, 0x31, 0x0D, 0x0A];
+        File.WriteAllBytes(layout.LocalIniPath, garbage);
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Refused, outcome.Status, outcome.Message);
+        Assert.AreEqual(ConfigSynthesisReason.LocalIniUnreadable, outcome.Reason);
+        CollectionAssert.AreEqual(garbage, File.ReadAllBytes(layout.LocalIniPath), "非 UTF-8 文件被改动了");
+        Assert.AreEqual(0, ConfigFileInspection.BackupFiles(layout.UserDirectory).Length);
+    }
+
+    // --------------------------------------------------------------- helpers
+
+    private static ConfigSynthesisOutcome Synthesize(
+        ConfigLayout layout,
+        FakeProcessChecker? checker = null,
+        IConfigFileSystem? files = null,
+        Action<string>? log = null,
+        IN1mmUserDirectoryLocator? locator = null)
+    {
+        var service = new ConfigSynthesisService(
+            checker ?? new FakeProcessChecker(),
+            locator ?? ConfigLocators.For(layout.UserDirectory),
+            files ?? PhysicalConfigFileSystem.Instance,
+            () => FixedNow,
+            log);
+
+        return service.Synthesize(layout.SharedIniPath);
+    }
+
+    /// <summary>结果/共享层里的"非白名单、非凭据"键集合（段名+键名，忽略大小写）。</summary>
+    private static HashSet<string> NonPersonalKeySet(string iniText)
+    {
+        var document = IniDocument.Parse(iniText);
+
+        return document.Lines
+            .Where(line => line.Kind == IniLineKind.KeyValue && line.Section is not null && line.Key is not null)
+            .Where(line => !N1mmIniWhitelist.IsPersonal(line.Section, line.Key!))
+            .Select(line => line.Section!.ToUpperInvariant() + "|" + line.Key!.ToUpperInvariant())
+            .ToHashSet();
+    }
+}

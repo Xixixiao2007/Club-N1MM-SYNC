@@ -127,3 +127,53 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 3. 白名单其余部分按 `.scratch/evidence/T5-ini-inventory.md` §14 定稿：
    `[EntryWindow] Operator`、`[Port1]`–`[Port8]` 的 10 组键、`[Lpt1]`–`[Lpt3]` 同型、`[Winkey]` 全段、
    `[Other] Score Reporting Password`（**凭据，永不外发**）、`[Configurer] RecentContest 1..3`、`[ExternalBroadcast]` 全段。
+
+### 实施口径追加（2026-11-03 收口；**AC 原文仍未改**）
+
+证据全文：`.scratch/evidence/T5.md`（AC 逐条对照 + 真实命令与退出码 + 取舍 + 没做的事 + 残留风险）。
+计划：`.scratch/plans/T5.md`（§11 环境事实、§12 复核缺陷与修复）。
+
+**交付物**：`src/Client/Config/**`（8 个文件：行模型 `IniDocument` / 白名单数据 `N1mmIniWhitelist` /
+文件系统边界 `IConfigFileSystem`+`PhysicalConfigFileSystem` / UserDir 定位 / 结局 `ConfigSynthesisOutcome` /
+编排 `ConfigSynthesisService`）+ 测试 `tests/Client.Tests/Config{IniTestKit,SynthesisTests}.cs`。
+
+**客户端基线 178 → 206（+28 条，纯新增；既有测试文件一字未改）**；服务端 70 不变；
+强制全量重建 0 警 0 错。收口口径为三条命令（票面原写 `dotnet test --filter`，本机禁用）：
+
+```
+dotnet build ClubN1MM.sln -m:1 -t:Rebuild
+dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll
+dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
+```
+
+`--filter` 的等价能力由**用例命名约定**提供（`AC1_`…`AC6_`、`Guard_` 前缀），不用测试框架过滤参数。
+
+**5 条实现口径（票面未写死，收口时由 Lead 裁定并记账）**：
+
+1. **备份名按实际命中的文件名推导**：`<文件名>.bak-<yyyyMMddHHmmss>`。真机文件名带空格
+   → `N1MM Logger.ini.bak-20261103120000`；当文件名为 `N1MMLogger.ini` 时正好是 AC3 字面形式（两条用例都钉住）。
+   同秒重名顺延 `-2`、`-3`…（`File.Replace`/`File.Copy` 都要求备份路径不存在）。
+2. **本机 ini 探测顺序：带空格的真实文件名优先**（`N1MM Logger.ini` → `N1MMLogger.ini`）。
+   依据：N1MM 自己创建/读写的名字是带空格那个；两者同时存在时它才是活文件。
+3. **额外 fail-closed 拒绝项**（AC 原文没有，都属"不写更安全"）：本机 ini 缺失 / 本机 ini 非 UTF-8 /
+   共享层缺失 / 共享层零键值行。
+4. **共享层只贡献段头 + 键值行**，不搬共享层的注释与空行（保序规则只对本机行生效）。
+5. **白名单匹配忽略大小写**（对齐 Windows INI API），但**输出保留原始拼写**。
+
+**环境事实（影响 AC5 的实现形态，不是设计选择）**：本机 Win32 `ReplaceFile` 被拒
+（`UnauthorizedAccessException: Access to the path is denied`，工作区与 `%TEMP%` 都一样，失败干净）。
+物理实现改为 `File.Copy` 备份 + `File.Move(overwrite:true)`（`MoveFileEx REPLACE_EXISTING`，同卷原子改名）；
+`IConfigFileSystem.Replace` 契约不变，原子性实质（目标要么全旧要么全新）不变。
+`.NET 8` 侧由真文件系统用例 `AC5_real_file_system_end_to_end_replaces_and_backs_up` 承担机器证据。
+
+**code-review 抓到的 2 个缺陷（已在收口前修掉并各补一条用例）**：
+① 备份 copy 失败分支会删掉**既有的**同名备份（安全网被剪）→ 改为 copy 前存在性判定，重名响亮失败；
+② 临时文件名固定（`<ini>.tmp`）→ 并发两次合成会互相踩 → 改为每次唯一（服务层加 GUID，接口不变）。
+
+**白名单在真实 ini 上的覆盖率（机器证据）**：对 human 提供的真实已配置机 ini
+（`sha256 9306e267…c28dd5`）实测 64 段 / 202 键 → **白名单命中 192，非白名单 10**。
+即 fail-closed 在已配置机上不会误拒；共享层实际只控制那 10 个键。
+
+**待 human 一句话的遗留项（未擅自扩白名单）**：那 10 个键里有 3 个看着也像"界面偏好"但不在本票拍板清单内 ——
+`[EntryWindow] EntryWinLayout_1`、`[Log] Log Sizing Bar Top`、`[Spectrum] IsReverseFrequencyScale`。
+维持现状 = 共享层可覆盖它们；纳入个人层 = 在 `N1mmIniWhitelist` 加 3 条规则（白名单是数据，扩展成本很低）。
