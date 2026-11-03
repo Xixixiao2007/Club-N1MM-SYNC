@@ -3,18 +3,19 @@
 ## 明天开工第一件事（下一会话照此执行）
 
 1. **开新会话**，先读本文件 + `CONTEXT.md` + **`AGENTS.md`**（权威环境约定）+ `tickets/README.md`，再核对 `git log --oneline -3` 与工作区是否干净。
-   正确快照：`git status` **为空**；`git log` 顶部是本文件快照提交，**其下一条是 `bd5c6ef`（T15）**。
+   正确快照：`git status` **为空**；`git log` 顶部是本文件快照提交，**其下一条是 `3255806`（T5）**。
 2. **新会话角色 = 纯指挥**：`spawn_teammate` 派票，自己只做「独立复算 + code-review + 本地提交 + 更新本文件」，**不亲手改实现代码**。
-3. **派活前先跑票面体检**：`powershell -File dsh\tools\check-ticket.ps1 -Ticket tickets\T<n>-*.md`（本票要新建的路径用 `-ExpectNew ".scratch\*T<n>.md"` —— **传单个通配符**，这个 bash 包装层传逗号数组不可靠）。
-4. **T15 已完成**，所以"客户端真能自动更新"这条链现在是通的：enroll 成功 → 自动注册计划任务 → 每小时/登录时跑 `--check` → 结局落 `update-check.log`。
-   **下一张要 human 拍板的 = C1（数据包下载契约，见下）**：开工前必须跟 human 过一句（它要定"逐文件端点 vs 打归档"）。
+3. **派活前先跑票面体检**：`powershell -File dsh\tools\check-ticket.ps1 -Ticket tickets\T<n>-*.md`（本票要新建的路径用 `-ExpectNew` —— **传单个通配符**，这个 bash 包装层传逗号数组不可靠）。
+4. **T5 已完成**，所以"配置合成"这条链现在有实现（库式接缝，未接 UI）。
+   **下一张要 human 拍板的仍是 C1（数据包下载契约，见下）**：开工前必须跟 human 过一句（它要定"逐文件端点 vs 打归档"）。
+   另一个待 human 一句话的：T5 发现 **3 个疑似界面偏好键**是否纳入个人层（见「待 human 一句话」节）。
 5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch T<n>.md -MaxMinutes 40`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
 
-**更新时间**：2026-11-03（T15 收口）
+**更新时间**：2026-11-03（T5 收口）
 
-**阶段**：Implement（指挥模式）　**HEAD**：`bd5c6ef`（T15）
+**阶段**：Implement（指挥模式）　**HEAD**：`3255806`（T5）
 
-## 已完成（16 项，服务端 70 + 客户端 178 = 248 条测试全绿）
+## 已完成（17 项，服务端 70 + 客户端 206 = 276 条测试全绿）
 
 | 票 | 内容 | 提交 | 服务端 | 客户端 |
 |---|---|---|---|---|
@@ -31,10 +32,12 @@
 | T12 | 客户端更新循环 + `--check` | `083f592` | 67 | 130 |
 | T13 | 计划任务驱动自动检查 | `8dbafae` | 67 | 155 |
 | T14 | 小债务清理（C2/C5/C7/C8） | `3365595` | 70 | 162 |
-| **T15** | **enroll 后自动注册计划任务 + `--check` 结局有界落盘** | **`bd5c6ef`** | **70** | **178** |
+| T15 | enroll 后自动注册计划任务 + `--check` 结局有界落盘 | `bd5c6ef` | 70 | 178 |
+| **T5** | **配置合成（共享层 + 个人层 → 生效 ini）** | **`3255806`** | **70** | **206** |
 | R1 | 数据源调研 | — | — | — |
+| 决策 | T5 两轮前置调查 + 三个产品决策定稿 | `7c8d89f` `516e157` `523e6ce` | — | — |
 
-## 指挥模式交付的 6 张票（T11–T15，跨两个会话），全部经 Lead 独立复算
+## 指挥模式交付的 7 张票（T5、T11–T15，跨三个会话），全部经 Lead 独立复算
 
 | 票 | 强制全量重建 | 服务端 | 客户端 |
 |---|---|---|---|
@@ -43,61 +46,69 @@
 | T12 | 0 警 0 错 | 67/0 | 130/0（+ 真进程 `--check` 退出码 2 实测） |
 | T13 | 0 警 0 错 | 67/0 | 155/0 |
 | T14 | 0 警 0 错 | 70/0 | 162/0 |
-| **T15** | **0 警 0 错** | **70/0** | **178/0** |
+| T15 | 0 警 0 错 | 70/0 | 178/0 |
+| **T5** | **0 警 0 错** | **70/0** | **206/0**（两次复算：修缺陷前 204，收口 206） |
 
-## T15 已收口（`bd5c6ef`）—— 客户端"真能自动更新"这条链现在是通的
+## T5 已收口（`3255806`）—— 配置合成有了实现，但**还没接界面**
 
-交付（方案 A，human 2026-11-03 拍板）：
+交付：`src/Client/Config/**`（8 个文件：行模型 / 白名单数据 / 文件系统边界 / UserDir 定位 / 结局 / 编排）
++ `tests/Client.Tests/Config{IniTestKit,SynthesisTests}.cs`（**28 条**用例，客户端 178 → 206，纯新增）。
 
-- **enroll 成功后自动注册**那条 per-user 计划任务（复用 T13 的 `ScheduledTaskRegistrar`，没有第二套实现）：
-  接缝在 `EnrollmentService.EnrollAsync` 的 `_store.Save(...)` 之后；注册失败**不回滚** enroll（AC2），
-  结论落 `EnrollmentOutcome.TaskRegistration` + 日志。
-- **`--register-task` 仍是手动兜底**，行为与 T13 一字不变（含 60 s 执行器超时）；
-  enroll 路径刻意压到 **15 s**（首次运行窗体会 `await` 这一段，60 s 无响应比失败更伤体验）。
-- **`--check` 结局落盘** `%LOCALAPPDATA%\ClubN1MM\update-check.log`：每轮一行（UTC / status / reason / exit），
-  单文件 **64 KB** 上限、按行对齐保留尾部；写日志失败一律吞掉，**不影响退出码**。
-  写入者与 `settings.json` 同目录 → 测试天然隔离，生产路径正好是 AC 指定的那个。
+- **白名单是数据即模式匹配**（`Port*`+`ComPortNum*` 这类，不硬编码 8 份）；**命中数 = 0 → 拒绝合成**（fail-closed，防版本漂移静默冲掉个人项）。
+- **对真实参考 ini 实测**：64 段 / 202 键 → **白名单命中 192**，共享层实际只控 **10 个键**
+  （`Configurer` 的 Contest Type/NR/CW Speed 1/DXLog Name/EmailCabrilloToSuperCheckPartial、`Multi User|MultiOp Mode`、
+  `RTC|RTCEnable`、`EntryWindow|EntryWinLayout_1`、`Log|Log Sizing Bar Top`、`Spectrum|IsReverseFrequencyScale`）。
+- **两条环境事实进了实现**：① 本机 Win32 `ReplaceFile` 被拒（`UnauthorizedAccessException`）→ 物理实现改
+  `Copy` 备份 + `Move(overwrite)`，原子性实质不变，由真文件系统用例兜底；② 真机文件名**带空格**（`N1MM Logger.ini`），探测优先它、备份名由实际命中名推导。
+- **code-review 修掉 2 个真缺陷**：备份 copy 失败分支会删掉既有备份；固定临时文件名让并发互相踩。
+- 证据：`.scratch/evidence/T5.md`（AC 逐条 + 真实退出码 + 取舍 + 没做的事 + 9 条残留风险）。
 
-验证（Lead 独立复算，不采信 worker 自报）：强制全量重建 **0 警 0 错**；服务端 **70/0**、客户端 **178/0**（基线 162 → +16）；
-既有测试文件零改动（两个新用例文件），禁区（`Shared`/`Ui`/`Server`/`sln`/`CONTEXT`/`SPEC`）机械核对输出为空。
+## 待 human 一句话（两件，都小）
 
-证据：`.scratch/evidence/T15.md`（AC 逐条 + 真实退出码 + Lead 复算 + 9 条残留风险）。
+1. **T5 遗留**：`[EntryWindow] EntryWinLayout_1`、`[Log] Log Sizing Bar Top`、`[Spectrum] IsReverseFrequencyScale`
+   这 3 个键看着也像"界面偏好"，但不在当时拍板的清单里，所以现在**归共享层**（俱乐部能覆盖）。
+   纳入个人层 = 在 `N1mmIniWhitelist` 加 3 条规则（白名单是数据，改动很小）。现状安全，不阻塞任何事。
+2. **C1 契约方向**：逐文件端点 vs 打归档（见下）。
 
-## 其余候选（都诊断好了，**未开票**）
+## 其余候选（都诊断好了）
 
 | # | 缺口 | 严重度 |
 |---|---|---|
 | C1 | **数据包无下载契约**：对 `kind=data` 调 `/packages/{id}/download` 会 **500**（单元摘要不是任何 blob 的 sha）。需定：逐文件端点 or 打归档 —— **也要你一次确认** | 高 |
 | C4 | 数据刷新无定时检查（`RefreshAllAsync` 无调用方；现在只能管理员手动打端点） | 中 |
-| C6 | UI 弹窗/文案未做（T6/T12 的消息文案已备好） | 中 |
+| C6 | UI 弹窗/文案未做（T6/T12/T15 的消息文案已备好） | 中 |
+| 新 | **音频配置取证**（T5 挂账）：先查清 N1MM 声卡配置落在 ini / `.s3db` / 注册表哪一处，再实现。题面已定，未开票 | 中 |
+| 新 | **T5 残留风险 1**：版本漂移只护"全灭"不护"部分改名"——建议加"命中数低于历史均值告警" | 低 |
+| 新 | **共享层制作链路**：T5 只保证密码不传播/不记录，不保证共享层文件本身干净（管理员导出时仍可能带密码）→ 与 C1 同域，另票 | 中 |
 
 ## 未开始 / 阻塞
 
 | 票 | 状态 |
 |---|---|
-| **T5** | **白名单证据已到手**（唯一剩余正式票）：本机 ini 是首次运行骨架（43 段/79 键，无个人项）；2026-11-03 晚 human 提供了**另一台已配置机器**的真实 ini（5123 B / 330 行 / `LastVersionExecuted=1.0.11031.0` / sha256 `9306e267…`），实测落点已确认：操作员 = `[EntryWindow]Operator`、串口+电台 = `[Port1]`–`[Port8]`（`ComPortNum*`/`RadioName*`/`RadioType*`/`PortSpeed*`…）+ `[Lpt1]`–`[Lpt3]` + `[Winkey]`。**SPEC 里写的 `[Station]`/`[Radio*]`/`[Audio*]` 三个段名全都不存在**。<br>**剩余两个决策已由 human 拍板（2026-11-03 晚）**：①**界面偏好全部归个人层**（颜色/字体/窗口位置/`IsOpen`/`FontSizeAdjustments`/`Graphing` 一律取本机值；共享层因此只剩 `[Configurer]` 参赛设置 + `[Multi User]` + `[RTC]`）；②**音频设备首版不含，挂新票**（真实 ini 与 6 个同目录文件里都无音频键，SPEC 5.6.1 禁猜）。<br>**T5 现已具备开工条件**：白名单已定稿（`.scratch/evidence/T5-ini-inventory.md` §15）。 |
+| T5 | **已完成**（`3255806`）。**未做**：接 UI/CLI、真机合成（需 human 在场）。 |
+| 其余正式票 | 无。T5 是全仓最后一张正式票，剩下的都是上面表里的候选/挂账项。 |
 
-## T5 前置调查（2026-11-03，已完成第一轮）
+## 环境资产（retro 落地，T11–T15 会话产出）
 
-- 结论：**这一轮不够定稿白名单**，只交付清单。产物 `.scratch/evidence/T5-ini-inventory.md`（含全量 section/key 表、缺口判据、待补动作、复现命令）。
-- 票面已补「实施口径与理由」节：调查结论 + 那个待拍的产品决策 + **验证命令过期修正**（票面原写 `dotnet test --filter`，本机禁用）。
-- `src/Client/Config/**` 仍不存在；本票**没有**写任何实现代码。
-
-## 环境资产（retro 落地，T11–T14 会话产出）
-
-- **`AGENTS.md`**（`f44aa19` + 后续补充）：本机验证命令唯一形态、三条硬禁令、票的纪律、以及本轮新增的四条硬事实——
-  ① 取 WinExe 退出码必须 `cmd /d /v:on` + `!ERRORLEVEL!`（用 `%ERRORLEVEL%` 会读到旧值）；
-  ② **计划任务 XML 可在本机做真 schema 校验**（COM `NewTask` + `XmlText`，不注册）；
-  ③ 该 XML **不要写 `encoding="UTF-8"` 声明**（BSTR 通道会拒）；
-  ④ `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` schema 默认是 **true**（笔记本电池下任务不跑），必须显式 false；`CalendarTrigger` 必须有 `StartBoundary`。
-- **`dsh/tools/check-ticket.ps1`**（**不入 git**，`.gitignore` 有 `dsh/`）：票面机械体检，本轮验出 T6 票面 4 处过期、T13/T14 自身文件不存在等。
+- **`AGENTS.md`**（`f44aa19` + 后续补充）：本机验证命令唯一形态、三条硬禁令、票的纪律，以及四条硬事实——
+  ① 取 WinExe 退出码必须 `cmd /d /v:on` + `!ERRORLEVEL!`；② 计划任务 XML 可在本机做真 schema 校验（COM `NewTask` + `XmlText`，不注册）；
+  ③ 该 XML **不要写 `encoding="UTF-8"`** 声明；④ `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` 默认是 **true**，必须显式 false；`CalendarTrigger` 必须有 `StartBoundary`。
+- **`dsh/tools/check-ticket.ps1`**（**不入 git**）：票面机械体检。T5 体检仍是 **1 FAIL**（票面那行过期的 `dotnet test`）
+  + 1 WARN（`src\Client\Config` 声明新建）——两条都在票尾与任务书里处置过，不是新发现。
+- **`dsh/tools/t5-whitelist-probe.ps1`**（**不入 git**）：白名单对真实 ini 的覆盖率探针（只输出计数与 `段|键` 名，不输出值）。
 - **`.scratch/retro/2026-11-03.md`**：7 条摩擦点 + 5 条环境建议（P1/P2 已落地）。
 
-## 环境硬事实（完整在 `AGENTS.md`）
+## 环境硬事实（完整在 `AGENTS.md`；★ = T5 新增）
 
 1. 禁 `dotnet test`（vstest testhost 崩 `Win32Exception 5`）→ `dotnet <测试dll>`。
 2. `dotnet build` 必须 `-m:1`；命令 180s 无输出即判失败。
 3. NuGet 不可达，不加包/不建工程。
 4. bash 工具是 PowerShell 5.1：禁 `&&`、`$变量` 会被吞、退出码看工具返回。
 5. PS 脚本纯 ASCII；`.scratch/evidence/*.log` 不入 git。
-6. N1MM `1.0.11469` **从未运行过**（T5 卡在这）。
+6. ★ **Win32 `ReplaceFile`（`File.Replace`）在本机被拒**（`UnauthorizedAccessException`，工作区与 `%TEMP%` 都一样，失败干净）；
+   同卷原子替换只能用 `File.Move(src, dst, overwrite: true)`（即 `MoveFileEx REPLACE_EXISTING`）。
+7. ★ **PowerShell 5.1 跑在 .NET Framework 上，没有 `File.Move` 的三参重载** —— 想验证 .NET 8 的文件 API 必须写测试，不能用 PS 探针下结论。
+8. ★ **N1MM 的真实 ini 文件名带空格**（`N1MM Logger.ini`）；本机 `UserDir` 键存在但 ini 仍是首运行骨架
+   （43 段 / 79 键，无个人项）→ 本机跑真机合成会被 fail-closed **拒绝**，这是预期而非缺陷。
+9. ★ **AI 会话自身的一个坑**：`/implement` 的 SKILL.md 在本机**不存在**（matt preset 只装了 `ponytail` 与 `ticket-audit`），
+   flow 契约只能来自工作流正文 + `AGENTS.md` + 票尾口径。
