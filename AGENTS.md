@@ -40,6 +40,9 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
   ```
   **必须 `/v:on` + `!ERRORLEVEL!`**；用 `%ERRORLEVEL%` 会在**解析整行时**就展开，读到执行前的旧值（实测因此误判成 0，真值是 2）。
 - 客户端 `--check` 的 stdout 中文按控制台代码页（936）输出，UTF-8 读会乱码；脚本判定以**退出码**为准，`status:` / `reason:` 两行是 ASCII 可直接 grep。
+- **Task Scheduler XML 可以在本机做真 schema 校验（不注册、不写任务库）**：`ITaskService.NewTask(0)` 只分配内存定义对象，给 `ITaskDefinition.XmlText` 赋值时由**真 schema** 解析；全程不调 `RegisterTaskDefinition`。回读属性还能拿到解析器自己翻出来的枚举（`LogonType=3` = InteractiveToken、`RunLevel=0` = LeastPrivilege），比"文本里出现了这个词"强得多。
+- 同期实测：**生成的 Task 计划任务 XML 不要写 `<?xml ... encoding="UTF-8"?>` 声明** —— `XmlText` 走 UTF-16(BSTR) 通道，声明写 UTF-8 会被拒（`unable to switch the encoding`）。无声明 + 纯 ASCII 字节最稳；这很可能就是"schtasks 对 UTF-8 任务文件挑食"的根因。
+- 计划任务 XML 里两个 **schema 默认值是反的**，必须显式写 `false`，否则笔记本用电池时任务根本不会跑：`DisallowStartIfOnBatteries`、`StopIfGoingOnBatteries`。`CalendarTrigger` 还**必须**有 `<StartBoundary>`。
 
 ## 票的纪律（踩过的坑）
 

@@ -9,25 +9,42 @@ namespace ClubN1MM.Client;
 /// <summary>
 /// 客户端入口。
 ///
-/// 两条路，判据只有 <c>--check</c> 一个（T12 AC5）：
+/// 三条命令行路（判据都是精确匹配的开关），与一条 UI 路：
 /// <list type="bullet">
-///   <item><c>ClubN1MM.Client.exe --check</c>：跑一次更新周期 → 结局打 stdout → 以退出码收场。
-///         这条路**不初始化 WinForms、不建窗体**（AC3），所以计划任务/脚本可以安全地驱动它。</item>
-///   <item>其余情况：与 T3 完全一致 —— 首次运行窗体。<b>这里不检查更新</b>：
-///         「启动时检查」依赖 D8 未决的"托盘 vs 计划任务"，属下一票。</item>
+///   <item><c>ClubN1MM.Client.exe --check</c>：跑一次更新周期 → 结局打 stdout → 以退出码收场（T12 AC5）。</item>
+///   <item><c>ClubN1MM.Client.exe --register-task</c>：注册（或覆盖）那条驱动 <c>--check</c> 的计划任务（T13 AC4）。</item>
+///   <item><c>ClubN1MM.Client.exe --unregister-task</c>：移除它（T13 AC4）。</item>
+///   <item>其余情况：与 T3 完全一致 —— 首次运行窗体。</item>
 /// </list>
+///
+/// 三条命令行分支都排在 <c>Application.SetHighDpiMode</c> 之前：它们**不初始化 WinForms、不建窗体**，
+/// 所以计划任务/脚本可以安全地驱动它们（"不弹窗"是结构性的，而不是靠每个分支自觉）。
+/// 「启动时检查 + 定时检查」由计划任务的两个触发器提供（D8 拍板：计划任务，不做常驻托盘）——
+/// 这里没有托盘、没有常驻定时器。
 /// </summary>
 internal static class Program
 {
     [STAThread]
     private static int Main(string[] args)
     {
-        // AC5：命令行分支排在 WinForms 初始化之前 —— 命中 --check 时连 SetHighDpiMode 都不执行，
-        // 于是"不弹任何窗体"是结构性的，而不是靠每个分支自觉。
+        // 命令行分支必须排在 WinForms 初始化之前（见类注释）。
         if (UpdateCheckRunner.IsRequested(args))
         {
             return UpdateCheckRunner
                 .RunAsync(UpdateCycle.CreateDefault(), Console.Out)
+                .GetAwaiter()
+                .GetResult();
+        }
+
+        if (ScheduledTaskCommandRunner.IsRequested(args))
+        {
+            // 生产装配：真 schtasks + 当前 exe + 当前登录用户（DPAPI 令牌只在这个身份下能解开）。
+            return ScheduledTaskCommandRunner
+                .RunAsync(
+                    args,
+                    ScheduledTaskRegistrar.CreateDefault(),
+                    ScheduledTaskDefinition.CreateDefault(),
+                    Console.Out)
                 .GetAwaiter()
                 .GetResult();
         }
