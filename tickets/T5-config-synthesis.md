@@ -174,6 +174,8 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 （`sha256 9306e267…c28dd5`）实测 64 段 / 202 键 → **白名单命中 192，非白名单 10**。
 即 fail-closed 在已配置机上不会误拒；共享层实际只控制那 10 个键。
 
-**待 human 一句话的遗留项（未擅自扩白名单）**：那 10 个键里有 3 个看着也像"界面偏好"但不在本票拍板清单内 ——
-`[EntryWindow] EntryWinLayout_1`、`[Log] Log Sizing Bar Top`、`[Spectrum] IsReverseFrequencyScale`。
-维持现状 = 共享层可覆盖它们；纳入个人层 = 在 `N1mmIniWhitelist` 加 3 条规则（白名单是数据，扩展成本很低）。
+**遗留项已由 human 拍板（2026-11-03）：维持现状。** 那 10 个键里有 3 个看着也像"界面偏好"但不在本票拍板清单内 ——
+`[EntryWindow] EntryWinLayout_1`、`[Log] Log Sizing Bar Top`、`[Spectrum] IsReverseFrequencyScale` ——
+**仍归共享层**（俱乐部可覆盖它们），本票白名单**不扩充**。改主意只需在 `N1mmIniWhitelist` 加 3 条规则（白名单是数据）。
+同日另一条口径：白名单覆盖率探针**并入体检脚本**（`check-ticket.ps1 -IniProbe <真实 ini>`），独立脚本已删除；
+实测复现 `SECTIONS=64 KEYS=202 RULES=38 WHITELIST_MATCHED=192 SHARED_LAYER_KEYS=10`。

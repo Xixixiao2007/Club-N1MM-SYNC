@@ -8,10 +8,10 @@
 
 issue tracker 由 setup 在首次使用时配置（`docs/agents/issue-tracker.md`）；本仓库的"票"就落在 `tickets/T<n>-*.md`。
 
-**已知环境缺口**：本机 **没有** `implement` / `code-review` / `retro` 的 `SKILL.md`
-（`~/.dsh/.agent-presets/matt/skills/` 只装了 `ponytail` 与 `ticket-audit`）。所以"开始 flow 前先读 SKILL.md"这条门禁对这三个技能是**空转**的：
-按本文件 + 工作流正文 + 票尾「实施口径与理由」执行它们的契约即可，**不要停工等一个并不存在的文件**。
-（要根治：把这三个 SKILL.md 补进 preset 技能目录——需要写工作区之外，属需 human 放行的事。）
+**flow skill 现状**：`implement` / `code-review` / `retro` 的 `SKILL.md` 原先在本机不存在（preset 只装了
+`ponytail` 与 `ticket-audit`），**2026-11-03 已补进** `~/.dsh/.agent-presets/matt/skills/`，所以"开始 flow 前先读
+SKILL.md"这条门禁现在会真的读到东西。若哪天它们又不见了：**按本文件 + 工作流正文 + 票尾「实施口径与理由」执行契约，
+不要停工等一个不存在的文件**，并在 retro 里把它记成环境缺口（而不是悄悄跳过 TDD / review）。
 
 ## 本机验证命令 —— 唯一的正确形态
 

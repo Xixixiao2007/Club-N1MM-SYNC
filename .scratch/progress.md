@@ -63,12 +63,17 @@
 - **code-review 修掉 2 个真缺陷**：备份 copy 失败分支会删掉既有备份；固定临时文件名让并发互相踩。
 - 证据：`.scratch/evidence/T5.md`（AC 逐条 + 真实退出码 + 取舍 + 没做的事 + 9 条残留风险）。
 
-## 待 human 一句话（两件，都小）
+## human 已定（2026-11-03 本轮四条，全部落地）
 
-1. **T5 遗留**：`[EntryWindow] EntryWinLayout_1`、`[Log] Log Sizing Bar Top`、`[Spectrum] IsReverseFrequencyScale`
-   这 3 个键看着也像"界面偏好"，但不在当时拍板的清单里，所以现在**归共享层**（俱乐部能覆盖）。
-   纳入个人层 = 在 `N1mmIniWhitelist` 加 3 条规则（白名单是数据，改动很小）。现状安全，不阻塞任何事。
-2. **C1 契约方向**：逐文件端点 vs 打归档（见下）。
+1. **T5 遗留的 3 个疑似界面偏好键 → 维持现状**（`EntryWinLayout_1` / `Log Sizing Bar Top` / `Spectrum IsReverseFrequencyScale`）。
+   不纳入个人层，仍归共享层。改主意只需在 `N1mmIniWhitelist` 加 3 条规则（白名单是数据）。
+   已记进 `tickets/T5-config-synthesis.md` 的收口节。
+2. **C1 契约方向 → 逐文件端点**：用 `state.files[]` 已给的 `filename` + `sha256` 逐文件下载，不打包归档。
+   **下一张票按这个方向写 AC**（本会话不实现，一票一会话）。
+3. **白名单探针 → 并入体检**：`check-ticket.ps1 -IniProbe <真实 ini>`，独立脚本 `t5-whitelist-probe.ps1` 已删。
+   实测复现旧数字：`SECTIONS=64 KEYS=202 RULES=38 WHITELIST_MATCHED=192 SHARED_LAYER_KEYS=10`。
+4. **补 flow skill → 已批准并落地**：`implement` / `code-review` / `retro` 三份 `SKILL.md` 已写进
+   `~/.dsh/.agent-presets/matt/skills/`（与 `ponytail` / `ticket-audit` 并列）。"开始 flow 前先读 SKILL.md" 这条门禁不再是空转。
 
 ## 其余候选（都诊断好了）
 
@@ -93,13 +98,17 @@
 - **`AGENTS.md`**（`f44aa19` + 后续补充）：本机验证命令唯一形态、三条硬禁令、票的纪律，以及四条硬事实——
   ① 取 WinExe 退出码必须 `cmd /d /v:on` + `!ERRORLEVEL!`；② 计划任务 XML 可在本机做真 schema 校验（COM `NewTask` + `XmlText`，不注册）；
   ③ 该 XML **不要写 `encoding="UTF-8"`** 声明；④ `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` 默认是 **true**，必须显式 false；`CalendarTrigger` 必须有 `StartBoundary`。
-- **`dsh/tools/check-ticket.ps1`**（**不入 git**）：票面机械体检。T5 体检仍是 **1 FAIL**（票面那行过期的 `dotnet test`）
-  + 1 WARN（`src\Client\Config` 声明新建）——两条都在票尾与任务书里处置过，不是新发现。
-- **`dsh/tools/t5-whitelist-probe.ps1`**（**不入 git**）：白名单对真实 ini 的覆盖率探针（只输出计数与 `段|键` 名，不输出值）。
+- **`dsh/tools/check-ticket.ps1`**（**不入 git**）：票面机械体检。T5 体检现在是 **0 FAIL / 1 WARN**
+  （唯一 WARN 是"票面引用了过期的 `dotnet test`，但同时给出了正确三条命令"→ 按历史记载处理；
+  2026-11-03 把这条从 FAIL 降级为 WARN，理由是 FAIL 的稀缺性才是它值得被读的原因）。
+- **`dsh/tools/check-ticket.ps1 -IniProbe <真实 ini>`**（`dsh/` 不入 git）：白名单对真实 ini 的覆盖率探针
+  **已并入体检脚本**（独立的 `t5-whitelist-probe.ps1` 已删，2026-11-03 human 定「并入」）。
+  只输出计数（`SECTIONS` / `KEYS` / `RULES` / `WHITELIST_MATCHED` / `SHARED_LAYER_KEYS`），**不输出任何值**。
+  规则副本必须与 `src/Client/Config/N1mmIniWhitelist.cs` 同步（脚本会打印这句提醒）。
 - **`.scratch/retro/2026-11-03.md`**：7 条摩擦点 + 5 条环境建议（P1/P2 已落地）。
-- **`.scratch/retro/2026-11-03-T5.md`**（T5 收口后）：8 条摩擦点 + 7 条建议，**P1–P4 已落地**
-  （AGENTS.md 三条新事实 + 原语探针纪律 + 交接校验节纪律；体检脚本 FAIL→WARN 降级）。
-  待 human 定方向：P5 补 flow skill（需写工作区外）、P6 探针入库/并进体检。
+- **`.scratch/retro/2026-11-03-T5.md`**（T5 收口后）：8 条摩擦点 + 7 条建议，**P1–P6 全部已落地**
+  （AGENTS.md 三条新事实 + 原语探针纪律 + 交接校验节纪律；体检脚本 FAIL→WARN 降级；
+  探针并入体检；三份 flow `SKILL.md` 补进 preset）。只剩 P7（看门狗监护面）低优先挂账。
 
 ## 环境硬事实（完整在 `AGENTS.md`；★ = T5 新增）
 
@@ -113,5 +122,7 @@
 7. ★ **PowerShell 5.1 跑在 .NET Framework 上，没有 `File.Move` 的三参重载** —— 想验证 .NET 8 的文件 API 必须写测试，不能用 PS 探针下结论。
 8. ★ **N1MM 的真实 ini 文件名带空格**（`N1MM Logger.ini`）；本机 `UserDir` 键存在但 ini 仍是首运行骨架
    （43 段 / 79 键，无个人项）→ 本机跑真机合成会被 fail-closed **拒绝**，这是预期而非缺陷。
-9. ★ **AI 会话自身的一个坑**：`/implement` 的 SKILL.md 在本机**不存在**（matt preset 只装了 `ponytail` 与 `ticket-audit`），
-   flow 契约只能来自工作流正文 + `AGENTS.md` + 票尾口径。
+9. ★ **flow skill 曾缺失，现已补上**：`implement` / `code-review` / `retro` 的 `SKILL.md` 原本在本机不存在
+   （matt preset 只装了 `ponytail` 与 `ticket-audit`）；2026-11-03 human 批准后已写入
+   `~/.dsh/.agent-presets/matt/skills/`。"开始 flow 前先读 SKILL.md" 这条门禁现在会真的读到东西。
+   （教训：门禁文件缺失时，正确的做法是"按正文执行 + 记账 + 提议补文件"，不是停工、也不是假装读过。）
