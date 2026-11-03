@@ -65,6 +65,28 @@ public sealed class ProgramInstallService
         ArgumentNullException.ThrowIfNull(apiClient);
 
         var state = await apiClient.GetStateAsync(cancellationToken).ConfigureAwait(false);
+
+        // T6 AC4（D13）：冻结期内**只提示不安装**，且不进下载/安装步骤。
+        // 这一跳刻意排在"有没有推荐版"之前：冻结是**时间闸门**，先于一切安装判断 ——
+        // 否则将来指针变化时，冻结期仍可能因为某个分支漏过早退而真的装了东西。
+        // 判定完全来自服务器的 freeze 字段（AC3）：这里不读本机时钟，客户端钟差 10 分钟也不影响结论。
+        if (state.Freeze is { Active: true } freeze)
+        {
+            return Outcome(
+                ProgramInstallStatus.Skipped,
+                ProgramInstallReason.Frozen,
+                freeze.UntilUtc is { } untilUtc
+                    ? $"服务器处于冻结窗口（预计最早 {untilUtc:yyyy-MM-dd HH:mm} UTC 解冻）：本次只提示不安装，未下载、未调用安装器"
+                    : "服务器处于冻结窗口（未给出解冻时间）：本次只提示不安装，未下载、未调用安装器",
+                expected: null,
+                before: null,
+                after: null,
+                run: null,
+                cachePath: null,
+                package: null,
+                elapsed: TimeSpan.Zero);
+        }
+
         if (state.Program is null)
         {
             return Outcome(

@@ -228,10 +228,10 @@ public sealed class AdminFlowsTests
         await using var harness = await ServerHarness.StartAsync();
         var admin = await harness.EnrollAdminAsync();
 
-        // 默认值：周末冻结默认关（T2 的既定行为，本票不替 D13 改默认）
+        // 默认值：周末冻结默认**开**（human 2026-11-03 定 D13，T6 实施；原断言写「默认关」是当年未决时的占位）
         var initial = await ServerHarness.ReadAsync<SettingsResponse>(
             await harness.GetAsync("/api/admin/settings", admin.Token));
-        Assert.IsFalse(initial.WeekendFreezeEnabled);
+        Assert.IsTrue(initial.WeekendFreezeEnabled);
 
         var toggled = await harness.PostJsonAsync(
             "/api/admin/settings",

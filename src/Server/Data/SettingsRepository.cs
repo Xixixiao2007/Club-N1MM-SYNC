@@ -9,8 +9,9 @@ public sealed class SettingsRepository
     public const string UploadsEnabledKey = "uploads_enabled";
 
     /// <summary>
-    /// 周末自动冻结开关。注意：默认值与"是否判定"都属 T6 未决项（CONTEXT.md D13 待定，
-    /// SPEC §8 开放问题 3）。本票只存取该值，**不参与任何判定**。
+    /// 周末自动冻结开关。**默认开**（human 2026-11-03 定：D13 的周末窗口默认生效，
+    /// 管理员可显式关掉它）。判定在 T6 的 <c>ClubN1MM.Shared.Freeze.FreezeEvaluator</c> 里，
+    /// 由 <c>GET /api/state</c> 消费；本仓储只负责存取这个值。
     /// </summary>
     public const string WeekendFreezeEnabledKey = "weekend_freeze_enabled";
 
@@ -20,7 +21,7 @@ public sealed class SettingsRepository
 
     public bool UploadsEnabled => GetBool(UploadsEnabledKey, defaultValue: true);
 
-    public bool WeekendFreezeEnabled => GetBool(WeekendFreezeEnabledKey, defaultValue: false);
+    public bool WeekendFreezeEnabled => GetBool(WeekendFreezeEnabledKey, defaultValue: true);
 
     public bool GetBool(string key, bool defaultValue)
     {

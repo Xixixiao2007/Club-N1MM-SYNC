@@ -27,6 +27,12 @@ public enum ProgramInstallReason
     /// <summary>本机版本高于推荐版 → 降级要人确认，不自动做（D12）。</summary>
     NewerVersionRequiresConfirmation,
 
+    /// <summary>
+    /// 服务器处于冻结窗口（D13）：本次**只提示不安装**，连包都不下（T6 AC4）。
+    /// 状态是 <see cref="ProgramInstallStatus.Skipped"/> —— 这不是失败，是"现在不该动"。
+    /// </summary>
+    Frozen,
+
     /// <summary>服务器还没钉推荐程序包（D4）。</summary>
     NoRecommendedProgram,
 

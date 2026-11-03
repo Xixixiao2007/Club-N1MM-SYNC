@@ -1,6 +1,7 @@
 using ClubN1MM.Server.Data;
 using ClubN1MM.Server.Security;
 using ClubN1MM.Shared;
+using ClubN1MM.Shared.Freeze;
 
 namespace ClubN1MM.Server.Endpoints;
 
@@ -18,6 +19,7 @@ public static class StateEndpoints
     private static IResult Handle(
         PackageRepository packages,
         SettingsRepository settings,
+        ISqliteEngine database,
         TimeProvider clock)
     {
         var now = clock.GetUtcNow();
@@ -25,6 +27,18 @@ public static class StateEndpoints
         var program = packages.GetPointer(PackageKind.Program);
         var data = packages.GetPointer(PackageKind.Data);
         var configs = packages.ListByKind(PackageKind.Config, PackageState.Published);
+
+        // T6 AC3：冻结**只在这里判定**（服务器侧）。窗口来源二合一：
+        // ① 管理员设的 freeze_windows（复用 AdminFreezeWindowStore 的读法，不复制 SQL —— 本票不改那个文件）；
+        // ② 周末窗口（周五 10:00 → 周一 12:00 UTC），由 weekend_freeze_enabled 开关控制（D13，默认开）。
+        // 客户端只消费结果，不读本地时钟，所以客户端时钟偏 10 分钟也不改变判定。
+        var freeze = FreezeEvaluator.Evaluate(
+            now,
+            settings.WeekendFreezeEnabled,
+            new AdminFreezeWindowStore(database)
+                .List()
+                .Select(window => (window.StartUtc, window.EndUtc))
+                .ToList());
 
         var state = new CompositionState(
             Program: program is null
@@ -46,8 +60,7 @@ public static class StateEndpoints
             Configs: configs
                 .Select(package => new ConfigOption(package.Id, package.Version, package.Filename, package.Sha256))
                 .ToList(),
-            // 冻结判定属 T6（含 D13 未决的周末默认值），本票不评估，恒为 null
-            Freeze: null,
+            Freeze: freeze,
             UploadsEnabled: settings.UploadsEnabled,
             ServerTimeUtc: now);
 
