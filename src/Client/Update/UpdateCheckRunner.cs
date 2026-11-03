@@ -43,17 +43,41 @@ public static class UpdateCheckRunner
     /// 跑一次周期 → 把结局写进 <paramref name="output"/> → 返回退出码。
     /// 不弹窗、不建窗体、不改任何 UI 状态。
     /// </summary>
+    /// <param name="cycle">要跑的一次周期。</param>
+    /// <param name="output">stdout（生产是 <see cref="Console.Out"/>，测试是 <see cref="StringWriter"/>）。</param>
+    /// <param name="cancellationToken">取消。</param>
+    /// <param name="log">
+    /// T15 AC3：结局落盘的出口。**null = 不写日志**（既有 3 处调用点就是这个形态，行为一字不变）。
+    /// 写日志失败（含实现抛异常）**不得**影响退出码 —— 日志是观测，不是功能。
+    /// </param>
     public static async Task<int> RunAsync(
         UpdateCycle cycle,
         TextWriter output,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IUpdateCheckLog? log = null)
     {
         ArgumentNullException.ThrowIfNull(cycle);
         ArgumentNullException.ThrowIfNull(output);
 
         var outcome = await cycle.RunOnceAsync(cancellationToken).ConfigureAwait(false);
         Write(outcome, output);
-        return ExitCodeFor(outcome.Status);
+
+        var exitCode = ExitCodeFor(outcome.Status);
+
+        if (log is not null)
+        {
+            try
+            {
+                log.TryAppend(outcome, exitCode);
+            }
+            catch (Exception)
+            {
+                // AC3 的承诺要是**结构性的**：不依赖某个日志实现自觉。
+                // 先打 stdout、再写日志、最后返回 —— stdout 形状与退出码语义都不许动。
+            }
+        }
+
+        return exitCode;
     }
 
     /// <summary>

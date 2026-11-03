@@ -30,8 +30,10 @@ internal static class Program
         // 命令行分支必须排在 WinForms 初始化之前（见类注释）。
         if (UpdateCheckRunner.IsRequested(args))
         {
+            // T15 AC3：结局同时落一份有界日志（%LOCALAPPDATA%\ClubN1MM\update-check.log）。
+            // 只多这一个命名实参：分支顺序、退出码语义、stdout 形状都不动。
             return UpdateCheckRunner
-                .RunAsync(UpdateCycle.CreateDefault(), Console.Out)
+                .RunAsync(UpdateCycle.CreateDefault(), Console.Out, log: UpdateCheckLog.CreateDefault())
                 .GetAwaiter()
                 .GetResult();
         }
