@@ -49,13 +49,14 @@ public static class StateEndpoints
                 // T11 AC4：files[] 必须描述**被 pin 的这一代**（package_files），不能从 data_sources 的实时行派生 ——
                 // 否则刷新出新一代后，指针说 P、清单说 P2，客户端会装错字节（与 AC5 同一类错位）。
                 // 格式 `<filename> <sha256>` 是**暂定**契约：多文件如何打成一个下载单元另开票。
+                // C1：该票已收敛 —— 每项是 {filename, sha256} 的结构化对象（逐文件下载契约）。
                 : new DataPackageRef(
                     data.Id,
                     data.Version,
                     data.Sha256,
                     data.Size,
                     packages.ListFiles(data.Id)
-                        .Select(file => $"{file.Filename} {file.Sha256}")
+                        .Select(file => new PackageFileInfo(file.Filename, file.Sha256))
                         .ToList()),
             Configs: configs
                 .Select(package => new ConfigOption(package.Id, package.Version, package.Filename, package.Sha256))

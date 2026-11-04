@@ -290,15 +290,16 @@ public sealed class DataWiringTests
         Assert.AreEqual(package.Sha256, state.Data.Sha256);
         Assert.AreEqual(package.Size, state.Data.Size);
 
-        // 顺序不在契约内（暂定格式），按集合断言
+        // 顺序现在**是**契约的一部分（PackageRepository.ListFiles 按 filename 排序，C1 的 AC1 已钉住）；
+        // 格式也不再是"暂定" —— C1 已把 files[] 收敛成结构化的 PackageFileInfo。这里仍按集合断言（不比较顺序）。
         CollectionAssert.AreEquivalent(
             new[]
             {
-                $"wl_cty.dat {ServerHarness.Sha256Hex(CtyBytes)}",
-                $"MASTER.SCP {ServerHarness.Sha256Hex(ScpBytes)}",
+                new PackageFileInfo("wl_cty.dat", ServerHarness.Sha256Hex(CtyBytes)),
+                new PackageFileInfo("MASTER.SCP", ServerHarness.Sha256Hex(ScpBytes)),
             },
             state.Data.Files.ToArray(),
-            "AC4：files[] 每项是 <filename> <sha256>（暂定格式，下载契约另开票）");
+            "AC4：files[] 每项是 {filename, sha256} 对象（C1 契约）");
     }
 
     /// <summary>
@@ -345,8 +346,8 @@ public sealed class DataWiringTests
         CollectionAssert.AreEquivalent(
             new[]
             {
-                $"wl_cty.dat {ServerHarness.Sha256Hex(CtyBytes)}",
-                $"MASTER.SCP {ServerHarness.Sha256Hex(ScpBytes)}",
+                new PackageFileInfo("wl_cty.dat", ServerHarness.Sha256Hex(CtyBytes)),
+                new PackageFileInfo("MASTER.SCP", ServerHarness.Sha256Hex(ScpBytes)),
             },
             state.Data.Files.ToArray(),
             "files[] 必须来自被 pin 的那一代包，而不是实时 data_sources");
@@ -390,8 +391,8 @@ public sealed class DataWiringTests
         CollectionAssert.AreEquivalent(
             new[]
             {
-                $"wl_cty.dat {ServerHarness.Sha256Hex(CtyBytes)}",
-                $"MASTER.SCP {ServerHarness.Sha256Hex(ScpBytes)}",
+                new PackageFileInfo("wl_cty.dat", ServerHarness.Sha256Hex(CtyBytes)),
+                new PackageFileInfo("MASTER.SCP", ServerHarness.Sha256Hex(ScpBytes)),
             },
             afterReject.Data.Files.ToArray(),
             "AC5：拒绝不得改动清单");
@@ -447,8 +448,8 @@ public sealed class DataWiringTests
         CollectionAssert.AreEquivalent(
             new[]
             {
-                $"wl_cty.dat {ServerHarness.Sha256Hex(CtyBytes)}",
-                $"MASTER.SCP {ServerHarness.Sha256Hex(ScpBytes)}",
+                new PackageFileInfo("wl_cty.dat", ServerHarness.Sha256Hex(CtyBytes)),
+                new PackageFileInfo("MASTER.SCP", ServerHarness.Sha256Hex(ScpBytes)),
             },
             state.Data.Files.ToArray());
         Assert.AreEqual(1, (await DataPackagesAsync(harness, admin.Token)).Count);

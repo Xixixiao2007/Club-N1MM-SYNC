@@ -23,6 +23,10 @@ public sealed class StateApiTests
     private const string ConfigSha1 = "2222222222222222222222222222222222222222222222222222222222222222";
     private const string ConfigSha2 = "3333333333333333333333333333333333333333333333333333333333333333";
 
+    // 数据包成员的 sha256（C1：files[] 的每一项都带自己的 sha256）
+    private const string DataFileSha1 = "4444444444444444444444444444444444444444444444444444444444444444";
+    private const string DataFileSha2 = "5555555555555555555555555555555555555555555555555555555555555555";
+
     private const string ProgramId = "aaaaaaaa-1111-2222-3333-444444444444";
     private const string DataId = "bbbbbbbb-1111-2222-3333-444444444444";
     private const string ConfigId1 = "cccccccc-1111-2222-3333-444444444444";
@@ -43,7 +47,10 @@ public sealed class StateApiTests
               "version": "2026.11.02",
               "sha256": "{{DataSha}}",
               "size": 4321,
-              "files": ["wl_cty.dat", "MASTER.SCP"]
+              "files": [
+                { "filename": "wl_cty.dat", "sha256": "{{DataFileSha1}}" },
+                { "filename": "MASTER.SCP", "sha256": "{{DataFileSha2}}" }
+              ]
             },
             "configs": [
               {
@@ -85,7 +92,11 @@ public sealed class StateApiTests
             "2026.11.02",
             DataSha,
             4321,
-            new[] { "wl_cty.dat", "MASTER.SCP" }),
+            new[]
+            {
+                new PackageFileInfo("wl_cty.dat", DataFileSha1),
+                new PackageFileInfo("MASTER.SCP", DataFileSha2),
+            }),
         Configs: new[]
         {
             new ConfigOption(Guid.Parse(ConfigId1), "v3", "club-shared-v3.ini", ConfigSha1),
@@ -126,7 +137,7 @@ public sealed class StateApiTests
         Assert.AreEqual(Guid.Parse(DataId), state.Data!.PackageId);
         Assert.AreEqual("2026.11.02", state.Data.Version);
         CollectionAssert.AreEqual(
-            new[] { "wl_cty.dat", "MASTER.SCP" },
+            new[] { new PackageFileInfo("wl_cty.dat", DataFileSha1), new PackageFileInfo("MASTER.SCP", DataFileSha2) },
             state.Data.Files.ToArray(),
             "files[] 必须反序列化成清单，不能丢");
 

@@ -11,8 +11,11 @@ public sealed record EnrollResponse(Guid DeviceId, string Token, DeviceRole Role
 /// <summary>组合状态里的一个包引用。</summary>
 public sealed record PackageRef(Guid PackageId, string Version, string Sha256, long Size);
 
-/// <summary>数据包引用；<c>Files</c> 是包内文件名清单（本票为空数组）。</summary>
-public sealed record DataPackageRef(Guid PackageId, string Version, string Sha256, long Size, IReadOnlyList<string> Files);
+/// <summary>数据包内的一份成员文件：文件名 + 内容字节的 sha256（逐文件下载契约，C1）。</summary>
+public sealed record PackageFileInfo(string Filename, string Sha256);
+
+/// <summary>数据包引用；<c>Files</c> 是包内每个成员的 filename + sha256（多文件分发单元，C1）。</summary>
+public sealed record DataPackageRef(Guid PackageId, string Version, string Sha256, long Size, IReadOnlyList<PackageFileInfo> Files);
 
 /// <summary>可切换的配置包选项（D6：配置由客户端切换，无单一指针）。</summary>
 public sealed record ConfigOption(Guid PackageId, string Version, string Name, string Sha256);
