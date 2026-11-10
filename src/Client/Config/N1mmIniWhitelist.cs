@@ -26,8 +26,9 @@ public sealed record WhitelistRule(string SectionPattern, string KeyPattern, str
 /// <para>划定依据（human 已拍板，不重新调查）：操作员、串口+电台（含 LPT/Winkey）、
 /// 界面偏好（颜色/字体/窗口几何/IsOpen/FontSizeAdjustments/Graphing）、
 /// 机器足迹（LastVersionExecuted / IngorePacketSpotsBefore / AHKSettingSetOnce）、
-/// 机器相关的 RecentContest 与 ExternalBroadcast，以及比赛上报密码（凭据）。
-/// <b>音频设备首版不含</b>（实测 ini 里没有落点，另立票）。</para>
+/// 机器相关的 RecentContest 与 ExternalBroadcast，以及比赛上报密码（凭据）；
+/// 音频/设备类键按**模式**归个人层（C8：`*Audio*`/`*Mixer*`/`*Soundcard*` 等 —— 具体键名未取证，
+/// 用保守超集，见 `.scratch/evidence/audio-config-inventory.md` §1 事实 4/5 与 §2）。</para>
 /// </summary>
 public static class N1mmIniWhitelist
 {
@@ -180,6 +181,30 @@ public static class N1mmIniWhitelist
         rules.Add(new WhitelistRule("Other", "LastVersionExecuted", "机器足迹：上次运行版本"));
         rules.Add(new WhitelistRule("Other", "IngorePacketSpotsBefore", "机器足迹（原文拼写如此）"));
         rules.Add(new WhitelistRule("Function Keys", "AHKSettingSetOnce", "机器足迹：AHK 标记"));
+
+        // 音频 / 设备类 = 个人层（human 2026-11-03 拍板「音频键按道理应该归个人」）。
+        // 证据：`.scratch/evidence/audio-config-inventory.md` §1 事实 4/5（内嵌配置目录里确知有
+        // `Use LoggerPlus Audio`/`IsMuteMic`/`IsRadioCodec(+1/2)`/`Letters File Path`，以及
+        // `InputMixerDevice`/`OutputMixerDevice`/`WaveOutputDeviceNumber`/`*Soundcard*` 一族），
+        // 同文件 §2（"选过声卡的机器上到底写哪个键"不可得）→ 所以**只圈类、不写具体键名**。
+        // 这与 `Port*` 同一取舍：模式抗版本漂移，猜一串具体键名才是脆弱。
+        rules.Add(new WhitelistRule("*", "*Audio*",
+            "音频开关（任意段）：Use LoggerPlus Audio 一族；证据 audio-config-inventory.md §1 事实 4"));
+        rules.Add(new WhitelistRule("*", "*MuteMic*",
+            "麦克风静音开关（任意段）：IsMuteMic；同上"));
+        rules.Add(new WhitelistRule("*", "*Codec*",
+            "音频编解码开关（任意段）：IsRadioCodec / IsRadioCodec 1/2；同上"));
+        rules.Add(new WhitelistRule("*", "*Mixer*",
+            "设备选择（按电台各一份）：InputMixerDevice / OutputMixerDevice；证据同文件 §1 事实 5"));
+        rules.Add(new WhitelistRule("*", "*Soundcard*",
+            "声卡选择一族：DVKSoundCard/SO2RSoundCard/TXSoundCard/QSORecordingSoundCard/MessageRecordingSoundCard。"
+            + "匹配忽略大小写（SoundCard 与 Soundcard 两种拼写都命中），但**输出保留原始拼写**（白名单只做判定，不改写键名）；证据同上"));
+        rules.Add(new WhitelistRule("*", "*DeviceNumber*",
+            "设备编号：WaveOutputDeviceNumber；证据同上。"
+            + "反向风险已判过：这条宽模式也可能命中串口/电台的设备号类键 —— 但串口本来就归个人层（Port*/Lpt*），"
+            + "方向一致，不构成误吞；反例由 AudioRulesDoNotSwallow_* 与 Audio_AC4_* 用例钉住"));
+        rules.Add(new WhitelistRule("Configurer", "Letters File Path",
+            "WAV 消息文件目录，值是机器相关路径（形如 {WAVDIR}\\）：显式一条、**只绑 [Configurer]**，不扩成任意段；证据 §1 事实 4"));
 
         return [.. rules];
     }

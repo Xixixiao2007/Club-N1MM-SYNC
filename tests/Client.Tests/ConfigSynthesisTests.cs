@@ -611,6 +611,242 @@ public sealed class ConfigSynthesisTests
         Assert.AreEqual(0, ConfigFileInspection.BackupFiles(layout.UserDirectory).Length);
     }
 
+    // ------------------------------------------------------- C8 audio/device
+    // 票 C8：音频/设备类键归个人层 —— 规则是**模式**（`*Audio*` 这类），不是键名清单。
+    // 用例名沿用本文件"按 AC 找用例"的约定，统一前缀 `Audio`（票面要求）：
+    //   `Audio_ACn_*`             = 正向判定 / 合成行为
+    //   `AudioRulesDoNotSwallow_*` = 宽模式越界的专门哨兵（名字自己说明意图）
+    // 证据：`.scratch/evidence/audio-config-inventory.md` §1 事实 4/5（键名的方向性事实），
+    // §2（具体键名不可得 → 用保守超集，抗版本漂移）。
+
+    [TestMethod]
+    public void Audio_AC1_audio_switch_keys_are_personal_in_any_section()
+    {
+        (string Section, string Key)[] switchKeys =
+        [
+            ("Configurer", "Use LoggerPlus Audio"),
+            ("Configurer", "IsMuteMic"),
+            ("Configurer", "IsRadioCodec"),
+            ("Configurer", "IsRadioCodec 1"),
+            ("Configurer", "IsRadioCodec 2"),
+            ("SomeFutureSection", "Use LoggerPlus Audio"), // 「任意段」，不是只认 [Configurer]
+        ];
+
+        foreach (var (section, key) in switchKeys)
+        {
+            Assert.IsTrue(N1mmIniWhitelist.IsPersonal(section, key),
+                $"[{section}] {key} 应归个人层（音频开关类）");
+        }
+    }
+
+    [TestMethod]
+    public void Audio_AC2_device_keys_are_personal_case_insensitively()
+    {
+        (string Section, string Key)[] deviceKeys =
+        [
+            ("Radio1", "InputMixerDevice"),
+            ("Radio2", "OutputMixerDevice"),
+            ("Configurer", "WaveOutputDeviceNumber"),
+            ("Configurer", "DVKSoundCard"),           // 拼写一
+            ("Configurer", "DVKSoundcard"),           // 拼写二（小写 c）—— 两种都要命中
+            ("Configurer", "SO2RSoundCard"),
+            ("Configurer", "TXSoundCard"),
+            ("Configurer", "QSORecordingSoundCard"),
+            ("Configurer", "MessageRecordingSoundCard"),
+            ("Radio1", "inputmixerdevice"),           // 全小写
+            ("Configurer", "soundcard"),
+            ("Configurer", "WAVEOUTPUTDEVICENUMBER"),
+        ];
+
+        foreach (var (section, key) in deviceKeys)
+        {
+            Assert.IsTrue(N1mmIniWhitelist.IsPersonal(section, key),
+                $"[{section}] {key} 应归个人层（设备选择类，匹配忽略大小写）");
+        }
+    }
+
+    [TestMethod]
+    public void Audio_AC3_letters_file_path_is_personal()
+    {
+        Assert.IsTrue(N1mmIniWhitelist.IsPersonal("Configurer", "Letters File Path"),
+            "[Configurer] Letters File Path（值形如 {WAVDIR}\\）是机器相关路径，必须归个人层");
+
+        // 显式规则绑段：不要扩成「任意段」（[Log] 里同名键不属于本票范围）
+        Assert.IsFalse(N1mmIniWhitelist.IsPersonal("Log", "Letters File Path"),
+            "显式规则只应绑 [Configurer]，不得扩成任意段");
+    }
+
+    [TestMethod]
+    public void Audio_AC4_non_audio_keys_stay_shared()
+    {
+        (string Section, string Key)[] sharedKeys =
+        [
+            ("Configurer", "Contest Type"),
+            ("Configurer", "DXLog Name"),
+            ("Multi User", "MultiOp Mode"),
+            ("RTC", "RTCEnable"),
+            ("Digital", "DigitalMode"),
+            ("Digital", "Digiwindowfont"),
+        ];
+
+        foreach (var (section, key) in sharedKeys)
+        {
+            Assert.IsFalse(N1mmIniWhitelist.IsPersonal(section, key),
+                $"[{section}] {key} 不是音频/设备类键，必须仍归共享层（音频规则不得越界）");
+        }
+    }
+
+    /// <summary>
+    /// **宽模式越界的专门哨兵**（AC4 之外另立一条）：这两个键在 <c>[Digital]</c> 段、名字里带
+    /// <c>font</c>/<c>color</c>，看起来像"界面/音频的邻居"，但既不是音频、也不是本票范围。
+    /// 它们必须仍归共享层 —— 一旦哪天有人把模式改宽（例如 <c>*Device*</c>、<c>*Font*</c>），
+    /// 这条会先红，而不是等到共享层被吞掉才发现。
+    /// </summary>
+    [TestMethod]
+    public void AudioRulesDoNotSwallow_digital_lookalike_keys_stay_shared()
+    {
+        Assert.IsFalse(N1mmIniWhitelist.IsPersonal("Digital", "Digiwindowfontsize"),
+            "[Digital] Digiwindowfontsize 是界面字号，不是音频/设备键 → 必须仍归共享层");
+        Assert.IsFalse(N1mmIniWhitelist.IsPersonal("Digital", "DigiRXBackcolor"),
+            "[Digital] DigiRXBackcolor 是界面颜色，不是音频/设备键 → 必须仍归共享层");
+    }
+
+    [TestMethod]
+    public void Audio_AC5_shared_audio_entries_never_override_local()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root, localText: AudioLocal(), sharedText: AudioShared());
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        // 本机值胜出（共享层给了不同的值，一行都不许覆盖）
+        StringAssert.Contains(text, "Use LoggerPlus Audio=True", text);
+        StringAssert.Contains(text, "IsMuteMic=False", text);
+        StringAssert.Contains(text, "IsRadioCodec=True", text);
+        StringAssert.Contains(text, "IsRadioCodec 1=False", text);
+        StringAssert.Contains(text, @"Letters File Path=C:\MYWAVDIR\", text);
+        StringAssert.Contains(text, "InputMixerDevice=Microphone (USB Audio)", text);
+        StringAssert.Contains(text, "OutputMixerDevice=Speakers (USB Audio)", text);
+        StringAssert.Contains(text, "WaveOutputDeviceNumber=5", text);
+
+        // 输出保留原始拼写：两种拼写各自逐字保留，没有被归一化
+        StringAssert.Contains(text, "DVKSoundCard=DVK Upper", text);
+        StringAssert.Contains(text, "DVKSoundcard=DVK Lower", text);
+
+        Assert.IsFalse(text.Contains("Use LoggerPlus Audio=False", StringComparison.Ordinal),
+            "共享层的音频开关覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("IsMuteMic=True", StringComparison.Ordinal),
+            "共享层的 IsMuteMic 覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("IsRadioCodec=False", StringComparison.Ordinal),
+            "共享层的 IsRadioCodec 覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("IsRadioCodec 1=True", StringComparison.Ordinal),
+            "共享层的 IsRadioCodec 1 覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("{WAVDIR}", StringComparison.Ordinal),
+            "共享层的 Letters File Path 覆盖了本机 WAV 目录：" + text);
+        Assert.IsFalse(text.Contains("SHARED-MIXER", StringComparison.Ordinal), "共享层设备覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("SHARED-OUT-MIXER", StringComparison.Ordinal), "共享层设备覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("WaveOutputDeviceNumber=99", StringComparison.Ordinal),
+            "共享层设备编号覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("SHARED-DVK-UPPER", StringComparison.Ordinal), "共享层声卡覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("SHARED-DVK-LOWER", StringComparison.Ordinal), "共享层声卡覆盖了本机值：" + text);
+    }
+
+    [TestMethod]
+    public void Audio_AC5_non_audio_entries_still_take_shared_values()
+    {
+        using var root = new ConfigTempRoot();
+        var layout = new ConfigLayout(root, localText: AudioLocal(), sharedText: AudioShared());
+
+        var outcome = Synthesize(layout);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Succeeded, outcome.Status, outcome.Message);
+        var text = File.ReadAllText(layout.LocalIniPath);
+
+        // 同一个 fixture 再验一次 AC4（合成层面）：非音频键仍走共享层
+        StringAssert.Contains(text, "Contest Type=CN-CLUB", text);
+        StringAssert.Contains(text, "DXLog Name=CNCLUB", text);
+        StringAssert.Contains(text, "MultiOp Mode=Single", text);
+        Assert.IsFalse(text.Contains("Contest Type=DX-SHARED-BASELINE", StringComparison.Ordinal),
+            "非音频键没有取共享层值（音频规则越界了？）：" + text);
+    }
+
+    [TestMethod]
+    public void Audio_AC6_ini_with_only_non_audio_keys_still_refuses()
+    {
+        using var root = new ConfigTempRoot();
+
+        // 本机 ini 里只有非白名单键（两个 [Digital] 键是 AC4 的反例，不是音频键）
+        var local = string.Join("\r\n", new[]
+        {
+            "[Configurer]",
+            "Contest Type=OnlyNonWhitelist",
+            "[Digital]",
+            "DigitalMode=5",
+            "Digiwindowfont=MS Sans Serif",
+        }) + "\r\n";
+
+        var layout = new ConfigLayout(root, localText: local);
+        var files = new TrackingConfigFileSystem { RejectMutations = true };
+
+        var outcome = Synthesize(layout, files: files);
+
+        Assert.AreEqual(ConfigSynthesisStatus.Refused, outcome.Status, outcome.Message);
+        Assert.AreEqual(ConfigSynthesisReason.WhitelistNotMatched, outcome.Reason);
+        Assert.AreEqual(0, outcome.PersonalKeyMatches, "音频规则不得把非音频键算成个人层命中（fail-closed 不许变松）");
+        Assert.AreEqual(0, files.Mutations.Count, "fail-closed 时一次文件变更都不许发生");
+    }
+
+    /// <summary>
+    /// C8 音频/设备类 fixture（本机侧）。**在测试里内联构造**：`ConfigIniTestKit.cs` 不在 C8 的触摸集，
+    /// 而共用 fixture 又是既有 28 条断言的基准（改它会连坐）。值全是构造的假值。
+    /// </summary>
+    private static string AudioLocal() => string.Join("\r\n", new[]
+    {
+        "[EntryWindow]",
+        "Operator=BH4GZK",
+        "",
+        "[Configurer]",
+        "Contest Type=DX-SHARED-BASELINE",
+        "Use LoggerPlus Audio=True",
+        "IsMuteMic=False",
+        "IsRadioCodec=True",
+        "IsRadioCodec 1=False",
+        @"Letters File Path=C:\MYWAVDIR\",
+        "DVKSoundCard=DVK Upper",
+        "DVKSoundcard=DVK Lower",
+        "",
+        "[Radio1]",
+        "InputMixerDevice=Microphone (USB Audio)",
+        "OutputMixerDevice=Speakers (USB Audio)",
+        "WaveOutputDeviceNumber=5",
+    }) + "\r\n";
+
+    /// <summary>C8 音频/设备类 fixture（共享侧）：同一批键给**不同值**，用来判定"取本机值"。</summary>
+    private static string AudioShared() => string.Join("\r\n", new[]
+    {
+        "[Configurer]",
+        "Contest Type=CN-CLUB",
+        "Use LoggerPlus Audio=False",
+        "IsMuteMic=True",
+        "IsRadioCodec=False",
+        "IsRadioCodec 1=True",
+        @"Letters File Path={WAVDIR}\",
+        "DXLog Name=CNCLUB",
+        "DVKSoundCard=SHARED-DVK-UPPER",
+        "DVKSoundcard=SHARED-DVK-LOWER",
+        "",
+        "[Radio1]",
+        "InputMixerDevice=SHARED-MIXER",
+        "OutputMixerDevice=SHARED-OUT-MIXER",
+        "WaveOutputDeviceNumber=99",
+        "",
+        "[Multi User]",
+        "MultiOp Mode=Single",
+    }) + "\r\n";
+
     // --------------------------------------------------------------- helpers
 
     private static ConfigSynthesisOutcome Synthesize(
