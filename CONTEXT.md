@@ -167,6 +167,18 @@ N1MM Logger+ 的官方自动更新服务在中国大陆不可用。俱乐部希�
   - 否决：A 绑死 Windows、B 直接换库（离线拿不到包）、D 用个人电脑当服务器。
   - 票据：`tickets/T9-sqlite-abstraction.md`。
 
+- **D19 配置落点 = 维持 A：合成结果写回 `UserDir` 里那份生效 ini（Q19 选 A，2026-11-04）**
+  "维护多份完全独立的 ini"不予采用。本轮实证（本机 N1MM 1.0.11469）：
+  - **官方确实支持指定 ini**：exe 内 UTF-16 串 `"/UserDir={0}"`(0x626df8)、`"/Ini={0}"`(0x626e18)，方法 `TryGetCommandLineArgumentValue`(0x53c393)；
+    `RevisionHistory.txt:7260`（Version 0.18.3279, 2014-08-08）"Added alternate INI file support … via `/ini=<path>` or `ini=<path>`"，另见 :6882（升级前后透传 `/INI` `/USERDIR`）、:7192（相对路径解析到 UserDir）。
+    即"多份独立 ini"在**启动参数层面可行**，不需要文件替换 hack。
+  - **但 ini 是活状态**：退出时整份回写；N1MM 自己按星期备份成 `N1MM Logger.ini.<DayOfWeek>.bak`（:5649，本机 UserDir 里就有 `n1mm logger.ini.Tuesday.bak`）。
+    任何独立 ini 被这台机器用过就带上该机个人值 → 要么服务器下发后被重置（丢个人项），要么先合并个人值（= 合成，仅落点不同）。
+  - **同一时刻只允许一个实例**（:5468 与 exe 内提示串）→ 多份 ini 不能并行对比，切换=退出+换参数重启。
+  - **数量级**：参考机 ini 64 段 / 202 键，白名单命中 192 → **共享层只控 10 个键**（T5 证据）。为 10 个键付 `机器数 × 配置数` 份完整文件属成本倒挂。
+  - 未采纳 B（改用 `/ini=` 换落点）：必须接管**全部**启动路径（桌面/开始菜单/壳），否则出现两份各自演进的活动 ini —— 与 D7 否决 C 同一条缺陷。
+  - 未采纳 C（M×N 完整 ini）/ D（`/UserDir=` 整目录）：前者换配置即重配串口/呼号/音频；后者 `Databases` 跟着分裂，日志库不可见。
+
 ## 词汇表（Glossary）
 
 - **推荐版**：管理员显式钉住、客户端必须对齐的程序版本（D4）。不是"最新版"。
