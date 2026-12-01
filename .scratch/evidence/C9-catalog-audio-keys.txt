@@ -1,0 +1,58 @@
+audio/device-ish entries=93
+  0x86c3c1  Port1,IsRadioCodecDigiDisable1, False
+  0x86c7d1  Port2,IsRadioCodecDigiDisable2, False
+  0x86cbe1  Port3,IsRadioCodecDigiDisable3, False
+  0x86cff0  Port4,IsRadioCodecDigiDisable4, False
+  0x86d401  Port5,IsRadioCodecDigiDisable5, False
+  0x86d812  Port6,IsRadioCodecDigiDisable6, False
+  0x86dc23  Port7,IsRadioCodecDigiDisable7, False
+  0x86e033  Port8,IsRadioCodecDigiDisable8, False
+  0x86e382  Lpt1,IsRadioCodecDigiDisable9, False
+  0x86e782  Lpt2,IsRadioCodecDigiDisable10, False
+  0x86eb93  Lpt3,IsRadioCodecDigiDisable11, False
+  0x86f25d  Configurer,IsMuteMic, False
+  0x86f27a  Configurer,IsRadioCodec, False
+  0x86f2d9  Configurer,Use LoggerPlus Audio, False
+  0x86f724  Configurer,IsRadioCodec 1, False
+  0x86f746  Configurer,IsRadioCodec 2, False
+  0x871ffb  Other,TX Sound Card, 0
+  0x872013  Other,TX Sound Card 2, 0
+  0x87202d  Other,TX Sound Card 1 String,Default
+  0x872053  Other,TX Sound Card 2 String,Default
+  0x872079  Other,Announcement Sound Card String,Default
+  0x87229c  Other,Play Dupe Sound, False
+  0x8722d2  Other,Play QSOError Sound, False
+  0x872310  Other,Play Mult Sound, False
+  0x872346  Other,Play MultiMult Sound, False
+  0x872387  Other,Play IsSplit Sound, False
+  0x8723da  Other,CW Sound Freq, 550
+  0x8723f4  Other,API String,WaveOut
+  0x87240e  Other,API Recording String,WaveOut
+  0x872432  Other,Audio Type Option,1 - SO1V / SO2V
+  0x87245b  Other,Message Recording1 String,Default
+  0x872484  Other,Message Recording2 String,Default
+  0x8724ed  Other,NumRecording Channels1,1
+  0x87250d  Other,NumRecording Channels2,1
+  0x87252d  Other,Left Output Volume,0.5
+  0x87254b  Other,Right Output Volume,0.5
+  0x87256a  Other,Recording Mic1 Level,0.5
+  0x87258a  Other,Recording Mic2 Level,0.5
+  0x8725aa  Other,Message Sound Card, 0
+  0x8725e8  Other,QSO Sound Card, 0
+  0x87265f  Other,DVK RecordingBits, 1
+  0x8726cd  Other,DVK Sound Card, 0
+  0x87279f  Other,Sound Level, 40000
+  0x8727b9  Other,SoundCardNum, 0
+  0x872814  Other,Volume Level, 40000
+  0x8728b5  Other,IsRadioCodecRadio1, False
+  0x8728d6  Other,IsRadioCodecRadio2, False
+  0x8728f7  Other,Radio1 MuteMic, False
+  0x872914  Other,Radio2 MuteMic, False
+  0x87364a  PSK,PSKSoundCardNum1, 0
+  0x873665  PSK,PSKSoundCardNum2, 0
+  0x873a65  SO2R/V,SO2R Sound Card, 1
+  0x873a80  SO2R/V,SO2R Sound Control, False
+  0x876881  PSK,PSKSoundCardNum1,:0
+  0x87689a  PSK,PSKSoundCardNum2,:0
+  0x876c45  PSK,PSKwSoundCH1,0
+  0x876c59  PSK,PSKwSoundCH2,0

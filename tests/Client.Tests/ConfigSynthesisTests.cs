@@ -611,13 +611,14 @@ public sealed class ConfigSynthesisTests
         Assert.AreEqual(0, ConfigFileInspection.BackupFiles(layout.UserDirectory).Length);
     }
 
-    // ------------------------------------------------------- C8 audio/device
-    // 票 C8：音频/设备类键归个人层 —— 规则是**模式**（`*Audio*` 这类），不是键名清单。
+    // ------------------------------------------------------- C8/C9 audio/device
+    // C8：音频/设备类键归个人层 —— 规则是**模式**（`*Audio*` 这类），不是键名清单。
+    // C9：键名已实测可得（exe 内嵌配置目录），human 拍板 A「全部归个人」，补 4 条模式（`*Sound*` 等）。
     // 用例名沿用本文件"按 AC 找用例"的约定，统一前缀 `Audio`（票面要求）：
     //   `Audio_ACn_*`             = 正向判定 / 合成行为
     //   `AudioRulesDoNotSwallow_*` = 宽模式越界的专门哨兵（名字自己说明意图）
-    // 证据：`.scratch/evidence/audio-config-inventory.md` §1 事实 4/5（键名的方向性事实），
-    // §2（具体键名不可得 → 用保守超集，抗版本漂移）。
+    // 证据：`.scratch/evidence/C9-catalog-audio-keys.txt`（55 个 (段,键)，清单驱动见 `Audio_AC7_*`），
+    // 旧的方向性事实留档于 `.scratch/evidence/audio-config-inventory.md`（其「不可得」结论已被 C9 推翻）。
 
     [TestMethod]
     public void Audio_AC1_audio_switch_keys_are_personal_in_any_section()
@@ -674,6 +675,103 @@ public sealed class ConfigSynthesisTests
         // 显式规则绑段：不要扩成「任意段」（[Log] 里同名键不属于本票范围）
         Assert.IsFalse(N1mmIniWhitelist.IsPersonal("Log", "Letters File Path"),
             "显式规则只应绑 [Configurer]，不得扩成任意段");
+    }
+
+    /// <summary>
+    /// **C9（human 2026-11-04 拍板 A：音频/设备键全部归个人层）—— 清单驱动。**
+    ///
+    /// <para>这 55 个 (段,键) 不是手挑的，是 `dsh/tools/n1mm-catalog-dump.py` 从 exe 内嵌的
+    /// `段,键, 默认值` 目录里抽出来的全部音频/设备项（去噪后），落盘在
+    /// `.scratch/evidence/C9-catalog-audio-keys.txt`。断言方向是"**每一条都必须命中**"，
+    /// 所以哪天有人把模式改窄，红的是这一条，而不是成员机器上被冲掉的声卡设置。</para>
+    ///
+    /// <para>C8 那 6 条模式漏掉的正是这里不带 `Audio` 字样的键：`TX Sound Card`（带空格）、
+    /// `Sound Level`、`Volume Level`、`Recording Mic* Level`、`API String`、`SO2R Sound Control`。</para>
+    /// </summary>
+    [TestMethod]
+    public void Audio_AC7_every_catalog_audio_key_is_personal()
+    {
+        (string Section, string Key)[] catalogAudioKeys =
+        [
+            // [Configurer] 音频开关
+            ("Configurer", "Use LoggerPlus Audio"),
+            ("Configurer", "IsMuteMic"),
+            ("Configurer", "IsRadioCodec"),
+            ("Configurer", "IsRadioCodec 1"),
+            ("Configurer", "IsRadioCodec 2"),
+            // [Port1..8] / [Lpt1..3] codec 抑制
+            ("Port1", "IsRadioCodecDigiDisable1"),
+            ("Port2", "IsRadioCodecDigiDisable2"),
+            ("Port3", "IsRadioCodecDigiDisable3"),
+            ("Port4", "IsRadioCodecDigiDisable4"),
+            ("Port5", "IsRadioCodecDigiDisable5"),
+            ("Port6", "IsRadioCodecDigiDisable6"),
+            ("Port7", "IsRadioCodecDigiDisable7"),
+            ("Port8", "IsRadioCodecDigiDisable8"),
+            ("Lpt1", "IsRadioCodecDigiDisable9"),
+            ("Lpt2", "IsRadioCodecDigiDisable10"),
+            ("Lpt3", "IsRadioCodecDigiDisable11"),
+            // [Other] 设备选择（带空格的 "Sound Card" 是 C8 漏掉的主因）
+            ("Other", "TX Sound Card"),
+            ("Other", "TX Sound Card 2"),
+            ("Other", "TX Sound Card 1 String"),
+            ("Other", "TX Sound Card 2 String"),
+            ("Other", "Announcement Sound Card String"),
+            ("Other", "Message Sound Card"),
+            ("Other", "QSO Sound Card"),
+            ("Other", "DVK Sound Card"),
+            ("Other", "SoundCardNum"),
+            ("Other", "Audio Type Option"),
+            ("Other", "CW Sound Freq"),
+            ("Other", "Sound Level"),
+            ("Other", "Volume Level"),
+            ("Other", "Left Output Volume"),
+            ("Other", "Right Output Volume"),
+            ("Other", "Recording Mic1 Level"),
+            ("Other", "Recording Mic2 Level"),
+            ("Other", "Message Recording1 String"),
+            ("Other", "Message Recording2 String"),
+            ("Other", "NumRecording Channels1"),
+            ("Other", "NumRecording Channels2"),
+            ("Other", "DVK RecordingBits"),
+            ("Other", "API String"),
+            ("Other", "API Recording String"),
+            ("Other", "Radio1 MuteMic"),
+            ("Other", "Radio2 MuteMic"),
+            ("Other", "IsRadioCodecRadio1"),
+            ("Other", "IsRadioCodecRadio2"),
+            // [Other] 声音开关
+            ("Other", "Play Dupe Sound"),
+            ("Other", "Play QSOError Sound"),
+            ("Other", "Play Mult Sound"),
+            ("Other", "Play MultiMult Sound"),
+            ("Other", "Play IsSplit Sound"),
+            // [PSK] / [SO2R/V]
+            ("PSK", "PSKSoundCardNum1"),
+            ("PSK", "PSKSoundCardNum2"),
+            ("PSK", "PSKwSoundCH1"),
+            ("PSK", "PSKwSoundCH2"),
+            ("SO2R/V", "SO2R Sound Card"),
+            ("SO2R/V", "SO2R Sound Control"),
+        ];
+
+        Assert.AreEqual(55, catalogAudioKeys.Length, "清单条数与 C9 证据文件不一致（证据变了就同步这里）");
+
+        foreach (var (section, key) in catalogAudioKeys)
+        {
+            Assert.IsTrue(N1mmIniWhitelist.IsPersonal(section, key),
+                $"[{section}] {key} 应归个人层（C9 实测键名清单）");
+        }
+    }
+
+    [TestMethod]
+    public void Audio_AC8_catalog_keys_match_case_insensitively_and_keep_spelling()
+    {
+        // 匹配忽略大小写（Windows INI 语义），但合成输出保留原始拼写（白名单只做判定）
+        Assert.IsTrue(N1mmIniWhitelist.IsPersonal("Other", "tx sound card"));
+        Assert.IsTrue(N1mmIniWhitelist.IsPersonal("Other", "SOUND LEVEL"));
+        Assert.IsTrue(N1mmIniWhitelist.IsPersonal("other", "Left Output Volume"));
+        Assert.IsTrue(N1mmIniWhitelist.IsPersonal("SO2R/V", "so2r sound control"));
     }
 
     [TestMethod]
@@ -752,6 +850,16 @@ public sealed class ConfigSynthesisTests
             "共享层设备编号覆盖了本机值：" + text);
         Assert.IsFalse(text.Contains("SHARED-DVK-UPPER", StringComparison.Ordinal), "共享层声卡覆盖了本机值：" + text);
         Assert.IsFalse(text.Contains("SHARED-DVK-LOWER", StringComparison.Ordinal), "共享层声卡覆盖了本机值：" + text);
+
+        // C9：带空格的 "Sound Card" 与电平类键（C8 漏掉的那一片）同样取本机值
+        StringAssert.Contains(text, "TX Sound Card=5", text);
+        StringAssert.Contains(text, "TX Sound Card 1 String=TASCAM", text);
+        StringAssert.Contains(text, "Sound Level=40000", text);
+        StringAssert.Contains(text, "Left Output Volume=0.5", text);
+        Assert.IsFalse(text.Contains("TX Sound Card=99", StringComparison.Ordinal), "共享层 TX Sound Card 覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("SHARED-DEVICE", StringComparison.Ordinal), "共享层设备名覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("Sound Level=99999", StringComparison.Ordinal), "共享层 Sound Level 覆盖了本机值：" + text);
+        Assert.IsFalse(text.Contains("Left Output Volume=0.99", StringComparison.Ordinal), "共享层音量覆盖了本机值：" + text);
     }
 
     [TestMethod]
@@ -822,6 +930,13 @@ public sealed class ConfigSynthesisTests
         "InputMixerDevice=Microphone (USB Audio)",
         "OutputMixerDevice=Speakers (USB Audio)",
         "WaveOutputDeviceNumber=5",
+        "",
+        // C9：C8 漏掉的"带空格 Sound Card"与电平类键（实测键名，见 C9 清单）
+        "[Other]",
+        "TX Sound Card=5",
+        "TX Sound Card 1 String=TASCAM",
+        "Sound Level=40000",
+        "Left Output Volume=0.5",
     }) + "\r\n";
 
     /// <summary>C8 音频/设备类 fixture（共享侧）：同一批键给**不同值**，用来判定"取本机值"。</summary>
@@ -842,6 +957,12 @@ public sealed class ConfigSynthesisTests
         "InputMixerDevice=SHARED-MIXER",
         "OutputMixerDevice=SHARED-OUT-MIXER",
         "WaveOutputDeviceNumber=99",
+        "",
+        "[Other]",
+        "TX Sound Card=99",
+        "TX Sound Card 1 String=SHARED-DEVICE",
+        "Sound Level=99999",
+        "Left Output Volume=0.99",
         "",
         "[Multi User]",
         "MultiOp Mode=Single",

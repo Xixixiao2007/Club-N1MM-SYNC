@@ -179,6 +179,19 @@ N1MM Logger+ 的官方自动更新服务在中国大陆不可用。俱乐部希�
   - 未采纳 B（改用 `/ini=` 换落点）：必须接管**全部**启动路径（桌面/开始菜单/壳），否则出现两份各自演进的活动 ini —— 与 D7 否决 C 同一条缺陷。
   - 未采纳 C（M×N 完整 ini）/ D（`/UserDir=` 整目录）：前者换配置即重配串口/呼号/音频；后者 `Databases` 跟着分裂，日志库不可见。
 
+- **D20 音频/设备键 = 全部归个人层（Q21 选 A，2026-11-04）**
+  `[Configurer]`/`[Other]`/`[PSK]`/`[SO2R/V]`/`[Port*]`/`[Lpt*]` 里所有音频与设备类键，一律取本机值，
+  含 `Audio Type Option` 的 SO1V/SO2V 拓扑、输出音量/电平、录音电平、`API String`。
+  - 代价（明确记账）：俱乐部不再统一下发**任何**音频相关项。
+  - **证据更正**：`audio-config-inventory.md` 原结论「选过声卡的机器上写哪个键不可得」**作废** ——
+    该结论把「配过声卡机器的 ini diff」当成唯一证据来源，漏了 **exe 内嵌的 `段,键, 默认值` 配置目录**
+    （1831 条，音频/设备 55 个 (段,键)）。抽取：`python dsh/tools/n1mm-catalog-dump.py`；
+    交叉验证：目录含 `Other,LastVersionExecuted, 0.0.0`，真机 ini 正是 `[Other]LastVersionExecuted=1.0.11469.0`。
+    清单：`.scratch/evidence/C9-catalog-audio-keys.txt`。
+  - 也印证了公开资料：官方手册明确 Configurer 的设置存进 `N1MM Logger.ini`；
+    1.0.10747 起另有手工段 `[CWSound] Frequency/SoundCardName/Volume`（不自动保存，故仍需人工维护）。
+  - 票据：`tickets/C9-audio-keys-personal.md`。
+
 ## 词汇表（Glossary）
 
 - **推荐版**：管理员显式钉住、客户端必须对齐的程序版本（D4）。不是"最新版"。

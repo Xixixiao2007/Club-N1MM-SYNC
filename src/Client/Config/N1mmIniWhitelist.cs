@@ -27,8 +27,8 @@ public sealed record WhitelistRule(string SectionPattern, string KeyPattern, str
 /// 界面偏好（颜色/字体/窗口几何/IsOpen/FontSizeAdjustments/Graphing）、
 /// 机器足迹（LastVersionExecuted / IngorePacketSpotsBefore / AHKSettingSetOnce）、
 /// 机器相关的 RecentContest 与 ExternalBroadcast，以及比赛上报密码（凭据）；
-/// 音频/设备类键按**模式**归个人层（C8：`*Audio*`/`*Mixer*`/`*Soundcard*` 等 —— 具体键名未取证，
-/// 用保守超集，见 `.scratch/evidence/audio-config-inventory.md` §1 事实 4/5 与 §2）。</para>
+/// 音频/设备类键**全部归个人层**（human 2026-11-04 拍板 A），键名已由 exe 内嵌配置目录实测定稿，
+/// 见 `.scratch/evidence/C9-catalog-audio-keys.txt`。</para>
 /// </summary>
 public static class N1mmIniWhitelist
 {
@@ -182,12 +182,11 @@ public static class N1mmIniWhitelist
         rules.Add(new WhitelistRule("Other", "IngorePacketSpotsBefore", "机器足迹（原文拼写如此）"));
         rules.Add(new WhitelistRule("Function Keys", "AHKSettingSetOnce", "机器足迹：AHK 标记"));
 
-        // 音频 / 设备类 = 个人层（human 2026-11-03 拍板「音频键按道理应该归个人」）。
-        // 证据：`.scratch/evidence/audio-config-inventory.md` §1 事实 4/5（内嵌配置目录里确知有
-        // `Use LoggerPlus Audio`/`IsMuteMic`/`IsRadioCodec(+1/2)`/`Letters File Path`，以及
-        // `InputMixerDevice`/`OutputMixerDevice`/`WaveOutputDeviceNumber`/`*Soundcard*` 一族），
-        // 同文件 §2（"选过声卡的机器上到底写哪个键"不可得）→ 所以**只圈类、不写具体键名**。
-        // 这与 `Port*` 同一取舍：模式抗版本漂移，猜一串具体键名才是脆弱。
+        // 音频 / 设备类 = 个人层（human 2026-11-03 拍板「音频键按道理应该归个人」，2026-11-04 拍板 A 扩到全部）。
+        // C8 时的证据只有方向性事实（`Use LoggerPlus Audio` / `IsMuteMic` / `IsRadioCodec(+1/2)` / `Letters File Path`
+        // 已确知，其余不可得），所以先只圈类。**C9 推翻了这个前提**：键名可从 exe 内嵌配置目录实测得到，
+        // 见 `.scratch/evidence/C9-catalog-audio-keys.txt`；下面 6 条是 C8 的模式，C9 追加 4 条补漏。
+        // 与 `Port*` 同一取舍：模式抗版本漂移，硬编码一串键名才是脆弱。
         rules.Add(new WhitelistRule("*", "*Audio*",
             "音频开关（任意段）：Use LoggerPlus Audio 一族；证据 audio-config-inventory.md §1 事实 4"));
         rules.Add(new WhitelistRule("*", "*MuteMic*",
@@ -205,6 +204,24 @@ public static class N1mmIniWhitelist
             + "方向一致，不构成误吞；反例由 AudioRulesDoNotSwallow_* 与 Audio_AC4_* 用例钉住"));
         rules.Add(new WhitelistRule("Configurer", "Letters File Path",
             "WAV 消息文件目录，值是机器相关路径（形如 {WAVDIR}\\）：显式一条、**只绑 [Configurer]**，不扩成任意段；证据 §1 事实 4"));
+
+        // ---- C9（human 2026-11-04 拍板 A：**全部**音频/设备键归个人层）--------------------------------
+        // 证据换了：不再是"方向性事实 + 保守超集"，而是 exe 内嵌配置目录抽出的**真实键名**
+        // （1831 条目录，音频/设备 55 个 (段,键)；清单 `.scratch/evidence/C9-catalog-audio-keys.txt`）。
+        // 上一版漏掉的正是不带 Audio 字样的那些：`TX Sound Card`（带空格）、`Sound Level`、
+        // `Volume Level`、`Recording Mic* Level`、`API String`、`SO2R Sound Control`……
+        // 规则仍是**模式**（理由同 `Port*`：抗版本改名；漏匹配由 T5 的 fail-closed 兜住）。
+        rules.Add(new WhitelistRule("*", "*Sound*",
+            "声卡与声音一族（任意段）：TX Sound Card(+2/+String)、Announcement/Message/QSO/DVK/SO2R Sound Card、"
+            + "Sound Level、SoundCardNum、CW Sound Freq、SO2R Sound Control、PSKSoundCardNum*、PSKwSoundCH*、Play * Sound；"
+            + "证据 C9-catalog-audio-keys.txt"));
+        rules.Add(new WhitelistRule("*", "*Volume*",
+            "输出音量一族：Left/Right Output Volume、Volume Level；证据同上"));
+        rules.Add(new WhitelistRule("*", "*Recording*",
+            "录音一族：Message Recording1/2 String、NumRecording Channels1/2、Recording Mic1/2 Level、"
+            + "DVK RecordingBits、API Recording String；证据同上"));
+        rules.Add(new WhitelistRule("Other", "API *String*",
+            "音频 API 选择（值 WaveOut）：[Other] API String / API Recording String；只绑 [Other]，不扩成任意段；证据同上"));
 
         return [.. rules];
     }
