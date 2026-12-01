@@ -56,3 +56,19 @@ C15 接上 UI 的那天这条路径才开始真的被走。
 两个新字段是**带默认值的可选参数**。非 null 由三个工厂（`NotEnrolled` / `CheckFailed` /
 `FromInstall`）保证，并由 `AC5_*` 三条用例钉住。若将来想让它**类型级**必填，
 改动点是那一处测试构造 —— 属于"要不要动 T15 断言"的同一个决定（见 TICKET-1 方案 1）。
+
+## TICKET-3（候选，**只有 human 要求时才开票**）—— 安装步也共用那次 `/api/state` 快照
+
+- **来源**：C21 落地后的**独立 fresh-eyes 审查**（2026-12-01）。审查给出的定论证据：
+  C21 的 AC1 字面写"一次**完整**更新周期 `/api/state` = 1"，而 C21 实际交付的是
+  **配置 + 数据两步 = 1**；含**真安装步**的整周期是 **2**（`ProgramInstallService.cs:72` 一次 +
+  `ConfigDataSteps.cs:128` 一次）。
+- **为什么 C21 没做**：安装步那次读取住在 `src/Client/Installer/**`，**不在 C21 的触摸集内**；
+  而且它是冻结/程序包判定的唯一出处（D13/T6，`EnsureInstalledAsync` 刻意 internal ——
+  公开它就等于给出一条**跳过冻结**的路）。在 C21 票面自己的约束内，"2"就是下界。
+- **这条不是 bug**：C21 要治的病（下载层那次重复往返）已经消除；这里剩下的是"整周期还剩两次读取"。
+- **若 human 要求"完整周期必须 = 1"**：正解是**开这张票** —— 把本周期那份 `CompositionState` 快照
+  也喂给安装步（`EnsureRecommendedInstalledAsync` 增加"已读快照"入口，冻结判定仍只有一份），
+  预计牵动 `ProgramInstallService` 的公开入口与十几条既有安装链用例（规模 M）。
+- **验收建议**：一条端到端用例断言"含真安装步的整周期 `/api/state` **恰好 1 次**"
+  （用真 `LoopbackHttpServer` 计数，与 C21 的 AC1 同口径，但安装步是真的）。
