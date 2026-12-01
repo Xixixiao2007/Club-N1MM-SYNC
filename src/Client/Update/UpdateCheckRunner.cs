@@ -81,13 +81,24 @@ public static class UpdateCheckRunner
     }
 
     /// <summary>
-    /// stdout 的形状（三条定长键，脚本可 grep）：<c>status</c> / <c>reason</c> / <c>message</c>。
-    /// 没有安装结局时 <c>reason</c> 写 <c>-</c>，保持行数固定。
+    /// stdout 的形状（定长键，脚本可 grep）：既有三行 <c>status</c> / <c>reason</c> / <c>message</c>
+    /// <b>原样不动</b>，然后 C14 在末尾追加两行 <c>config</c> / <c>data</c>。
+    ///
+    /// <para><b>为什么追加在末尾而不是插进中间</b>：既有三行的顺序与位置是 T12/T15 的契约，
+    /// 追加在末尾让"原有行不变"可以被逐字比对；新行只增不改。</para>
+    ///
+    /// <para><b>C14 AC4</b>：值是各自结局枚举的<b>稳定名</b>（<c>Applied</c> / <c>RefusedNotInstalled</c> /
+    /// <c>Skipped</c> / <c>NotOffered</c> / …），纯 ASCII，不加中文；合成结局（<c>null</c>）写占位符
+    /// <c>-</c>，保持行数固定 —— 与 <c>reason: -</c> 同一套习惯。</para>
     /// </summary>
     private static void Write(UpdateCycleOutcome outcome, TextWriter output)
     {
         output.WriteLine($"status: {outcome.Status}");
         output.WriteLine($"reason: {(outcome.Install is { } install ? install.Reason.ToString() : "-")}");
         output.WriteLine($"message: {outcome.Message}");
+
+        // C14：配置落地 / 数据落地的结局（AC4）。行数固定、值纯 ASCII。
+        output.WriteLine($"config: {outcome.Config?.Status ?? "-"}");
+        output.WriteLine($"data: {outcome.Data?.Status ?? "-"}");
     }
 }

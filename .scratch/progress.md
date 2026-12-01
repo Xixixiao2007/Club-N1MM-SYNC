@@ -10,16 +10,17 @@
 ## 明天开工第一件事（下一会话照此执行）
 
 1. **开新会话**，先读本文件 + `CONTEXT.md` + **`AGENTS.md`**（权威环境约定）+ `tickets/README.md`，再核对 `git log --oneline -3` 与工作区是否干净。
-   正确快照：`git status` **为空**；`git log` 顶部是 C12 的提交（其下一条 = C11 `25eac30`）。
-2. **下一步候选**（都要 human 指派）：v0.2 队列只剩"共享层制作链路"（导出时剥离凭据/音频键）；
-   另有 `.scratch/issues/I2-c12-followups.md` 的 D1–D6（C12 审查留下的本票外债务，D1 是产品语义选择）。
+   正确快照：`git status` **为空**；`git log` 顶部是 C14 的提交（其下一条 = C13 提交）。
+2. **下一步候选**（都要 human 指派）：v0.2 队列的下一张是 **C15（主窗配置下拉 + 状态呈现，D22 留给它）**；
+   另有 `.scratch/issues/I4-c14-followups.md` 的 TICKET-1/TICKET-2（C14 审查债务，TICKET-1 需 human 拍板行格式）
+   与 `.scratch/issues/I2-c12-followups.md` 的 D1–D6。
 3. **派活前先跑票面体检**：`powershell -File dsh\tools\check-ticket.ps1 -Ticket tickets\<票>.md`（要新建的路径用 `-ExpectNew` —— **传单个通配符**，这个 bash 包装层传逗号数组不可靠）。
-4. **正式票**：T0–T15 + C1 + C8 + C9 + C11 + C12 全部收口。
+4. **正式票**：T0–T15 + C1 + C8 + C9 + C11 + C12 + C13 + C14 全部收口。
 5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch <票>.md -MaxMinutes 45`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
 
-**更新时间**：2026-12-01（C13 = v0.2 第三票 / 共享层导出，**已本地提交、未 push**）
+**更新时间**：2026-12-01（C14 = v0.2 第四票 / 更新周期接线，**已本地提交、未 push**）
 
-**阶段**：v0.2 实现　**HEAD**：见 git log（顶部 = C13 提交；其下一条 `994f8bd` = C14 立票文档）
+**阶段**：v0.2 实现　**HEAD**：见 git log（顶部 = C14 提交；其下一条 = C13 提交）
 
 ## v0.1.0 已发布（C10）—— 源码 + GitHub Release
 
@@ -47,7 +48,7 @@
 5. **数据包/配置包的 UI 与 `--check` 接线**（C11 与 C12 都只交付了"可被调用的能力"，两个服务目前生产端零调用方 —— 与 C11 之前合成器的病同形）
 6. `.scratch/issues/I2-c12-followups.md` 的 D1–D6（C12 审查债务；D1 需 human 拍板）
 
-## 已完成（21 项，服务端 85 + 客户端 229 = 314 条测试全绿）
+## 已完成（22 项，服务端 85 + 客户端 288 = 373 条测试全绿）
 
 | 票 | 内容 | 提交 | 服务端 | 客户端 |
 |---|---|---|---|---|
@@ -72,6 +73,7 @@
 | **C11** | **配置包下载 + 合成接线（v0.2 第一票）** | **`25eac30`** | **85** | **229** |
 | **C12** | **客户端消费数据包（cty / MASTER.SCP 落地）** | **`8c1d589`** | **85** | **245** |
 | **C13** | **共享层导出（剥离个人项与凭据）** | **见 git log（未 push）** | **85** | **271** |
+| **C14** | **更新周期接线（配置/数据落地真正被调用）** | **见 git log（未 push）** | **85** | **288** |
 | R1 | 数据源调研 | — | — | — |
 | 决策 | T5 两轮前置调查 + 三个产品决策定稿；四条后续决策 | `7c8d89f` `516e157` `523e6ce` `7024d5d` | — | — |
 
@@ -88,6 +90,31 @@
 | T5 | 0 警 0 错 | 70/0 | 206/0（两次复算：修缺陷前 204，收口 206） |
 | C1 | 0 警 0 错 | 85/0 | 206/0 |
 | **C8** | **0 警 0 错** | **85/0** | **214/0**（红相 210/4，缺规则该红的 4 条确实红） |
+
+## C14 已收口 —— 更新周期接线（**v0.2 第四票，未 push**）
+
+C11 与 C12 交付的是"可被调用的完整能力"，但**生产端零调用方** —— 与 C11 之前配置合成器同一个病。
+本票把两步接进真实更新周期，于是"配置与数据自动保持最新"在成员机上第一次真的会发生。
+
+- 接线：`UpdateCycle` 里加 `install → config → data` 三步编排；两步经新类 `ConfigDataSteps`
+  接到**同一个** `ApiClient`（令牌/地址只装配一次）。两步**共用一次** `/api/state`（懒取 + 失败缓存）。
+- 步骤注入点：`UpdateSession` **追加**两个可选委托（既有 2 参调用点零改动）；
+  `UpdateCycleOutcome` 追加 `Config` / `Data` 两个字段（3 参构造仍可用 → `UpdateCheckLogTests` 未被牵连）。
+- **冻结边界是结构性的**：`UpdateCycle` 里**没有任何 freeze 分支**（D21）。冻结仍只由
+  `ProgramInstallService` 判；它返回 `Skipped/Frozen` 之后两步照常执行 —— 由一条真端到端用例钉住
+  （真冻结状态 + 真安装链 + 断言本机 ini 与 `SupportFiles\master.scp` 真被写）。
+- **结局词表不新造**：服务跑了的名字原样借自 `ConfigApplyStatus`/`DataPackageApplyStatus`；
+  只有"没跑"这一态用 `UpdateStepSkipReason`（`Skipped`/`NotOffered`/`NotEnrolled`/`CheckFailed`/`NotWired`），
+  并有一条用例钉死**两套词表不相交**（否则 `config: Skipped` 分不清来源）。
+- `ClientSettings` 加 `Guid? SelectedConfigPackageId`（落盘 `selected_config_package_id`）。
+- `--check` stdout 末尾追加 `config: <name>` / `data: <name>`；**既有三行与退出码语义一字不动**。
+- 客户端 **271 → 288**（+17），服务端 85 不变；强制全量重建 0 警 0 错；两遍 288/0。
+- **变异检验**：M1（让冻结去阻断两步）→ 只有 AC2 那条红（285/1）；
+  M2（已下架时改选服务器给的配置）→ AC3 + 依赖它的共用 state 那条红（284/2）。
+- **两条须 human 知道的账**：①AC1 × AC5 在"检查没做成"角落的收窄（AC5 不许改既有断言，见证据 §偏离 2）；
+  ②`SelectedConfigPackageId` 生产端暂无写入方 → 生产上配置步会一直是 `config: Skipped`，等 C15 接 UI。
+- 审查 0 must-fix，2 条本票外债务 → `.scratch/issues/I4-c14-followups.md`（TICKET-1 需 human 拍板日志行格式）。
+- 证据：`.scratch/evidence/C14.md`；计划 `.scratch/plans/C14.md`；原始输出 `C14-*.log`（10 份）。
 
 ## C13 已收口 —— 共享层导出（**v0.2 第三票，未 push**）
 

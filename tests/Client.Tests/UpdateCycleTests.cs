@@ -119,6 +119,9 @@ public sealed class UpdateCycleTests
 
         Assert.AreEqual(UpdateCycleStatus.NotEnrolled, outcome.Status, outcome.Describe());
         Assert.IsNull(outcome.Install, "没跑安装链就不许伪造一个安装结局");
+        // C14 AC5：未注册路径也要留下"配置/数据那一步"的结局（新增字段非 null —— 本票只允许这一种补充）
+        Assert.IsNotNull(outcome.Config);
+        Assert.IsNotNull(outcome.Data);
         Assert.AreEqual(0, factory.Calls, "未注册时不得构造会话（因此 ApiClient 根本不存在）");
         StringAssert.Contains(outcome.Message, "settings.json", "原因要可读且指得出缺什么");
         Assert.IsFalse(UpdateCycleOutcome.NotEnrolled("x").IsSuccess, "未注册不算成功");
@@ -353,6 +356,9 @@ public sealed class UpdateCycleTests
         Assert.AreEqual("token-abc", factory.LastToken, "令牌解出来后原样挂上（D11）");
         Assert.AreEqual(UpdateCycleStatus.Succeeded, outcome.Status, outcome.Describe());
         Assert.IsNotNull(outcome.Install, "透传安装链的完整结局，供上层诊断");
+        // C14 AC5：已注册路径同样要有两步的结局（本用例的会话没有装配它们 → NotWired，而不是 null）
+        Assert.IsNotNull(outcome.Config);
+        Assert.IsNotNull(outcome.Data);
         Assert.AreEqual("装好了", outcome.Message, "文案原样透传，不在本层重写");
     }
 
@@ -412,6 +418,9 @@ public sealed class UpdateCycleTests
         Assert.AreEqual(UpdateCycleStatus.CheckFailed, outcome.Status, outcome.Describe());
         Assert.AreEqual(1, UpdateCheckRunner.ExitCodeFor(outcome.Status), "检查没做成不能报 0");
         Assert.IsNull(outcome.Install, "没拿到安装结局就不许伪造");
+        // C14 AC5：检查没做成时，两步的结局同样不许是 null（要说清"为什么没跑"）
+        Assert.IsNotNull(outcome.Config);
+        Assert.IsNotNull(outcome.Data);
         StringAssert.Contains(outcome.Message, "服务端不可达");
     }
 

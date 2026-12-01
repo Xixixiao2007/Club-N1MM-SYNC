@@ -1,4 +1,6 @@
 using ClubN1MM.Client.Api;
+using ClubN1MM.Client.Config;
+using ClubN1MM.Client.Data;
 using ClubN1MM.Client.Installer;
 using ClubN1MM.Client.Security;
 using ClubN1MM.Client.Storage;
@@ -9,13 +11,18 @@ namespace ClubN1MM.Client.Update;
 /// <summary>
 /// 「检查并安装推荐版」的<b>一次性</b>编排（T12 AC1）。
 ///
-/// 这个类只做三件事，且顺序不可换：
+/// 这个类只做四件事，且顺序不可换：
 /// ① 读本机设置；未注册就**原地早退**（AC2：不构造 ApiClient、不发 HTTP）；
 /// ② 已注册才经工厂构造一套 <see cref="UpdateSession"/>（带令牌的 ApiClient + 安装编排）；
-/// ③ 调既有的 <see cref="ProgramInstallService.EnsureRecommendedInstalledAsync"/>，把结局翻译出来。
+/// ③ 调既有的 <see cref="ProgramInstallService.EnsureRecommendedInstalledAsync"/>，把结局翻译出来；
+/// ④ **C14**：配置落地 → 数据落地（各自独立记录结局，任一步失败不阻断下一步）。
 ///
 /// **它不含任何安装判定**：冻结门禁（T6）、"本机已是最新"、D12 不自动降级、并发单飞
 /// 全都在 <see cref="ProgramInstallService"/> 里，这里连版本号都不碰。
+///
+/// <para><b>C14 / D21 —— 冻结边界是结构性的</b>：本类**没有**任何 <c>Freeze</c> 分支。
+/// 冻结的判定只有一份（在 <see cref="ProgramInstallService"/> 里），它让安装那一段返回
+/// <c>Skipped/Frozen</c> 之后，下面两步照常执行 —— "冻结只停装版本"因此不依赖谁记得跳过。</para>
 ///
 /// 刻意**不做**的事（D8 未决：「常驻托盘 vs 仅计划任务」）：不注册计划任务、不起定时器、
 /// 不加托盘、不做开机自启。本类只提供"跑一次"的能力，两种驱动模型都能接。
@@ -145,10 +152,11 @@ public sealed class UpdateCycle : IDisposable
         // ④ 到这里才装配会话 —— AC2 的可判定点：未注册时 _sessionFactory 一次都不会被调用。
         using var session = _sessionFactory(baseAddress, token);
 
+        // ⑤ 程序版本检查（既有逻辑一字不动：冻结/已最新/降级全在 ProgramInstallService 里）。
+        ProgramInstallOutcome install;
         try
         {
-            var install = await session.InstallAsync(cancellationToken).ConfigureAwait(false);
-            return UpdateCycleOutcome.FromInstall(install);
+            install = await session.InstallAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (ApiException ex)
         {
@@ -157,27 +165,93 @@ public sealed class UpdateCycle : IDisposable
             return UpdateCycleOutcome.CheckFailed(
                 $"本次检查未完成（服务端不可用或响应不可解析，可稍后重试）：{ex.Message}");
         }
+
+        // ⑥ C14：配置落地 → 数据落地。**N1MM 的冻结窗口不影响这两步**（D21：冻结只停装版本），
+        //    所以这里没有任何 freeze 分支 —— "照常执行"是结构性的，不是靠记得跳过。
+        //    任一步给出失败结局都不阻断下一步（AC1：每步结局独立记录）。
+        var config = await RunConfigStepAsync(session, settings, cancellationToken).ConfigureAwait(false);
+        var data = await RunDataStepAsync(session, cancellationToken).ConfigureAwait(false);
+
+        return UpdateCycleOutcome.FromInstall(install, config, data);
+    }
+
+    /// <summary>
+    /// 配置落地这一步（C14 AC3）。判定树就是 AC3 的顺序：
+    /// <list type="number">
+    ///   <item>设置里没有选中配置包 → <c>Skipped</c>，**不调用服务、不发任何 HTTP**（"零次下载"的可判定点）；</item>
+    ///   <item>会话没装配这一步（只可能是测试替身）→ <c>NotWired</c>，不谎报成"没有配置包"；</item>
+    ///   <item>否则交给会话 —— 选中的包是否还在服务器清单里，由实现方按 <c>/api/state</c> 判（不在 → 已下架）。</item>
+    /// </list>
+    /// </summary>
+    private static async Task<ConfigStepOutcome> RunConfigStepAsync(
+        UpdateSession session,
+        ClientSettings settings,
+        CancellationToken cancellationToken)
+    {
+        if (settings.SelectedConfigPackageId is not { } selectedPackageId)
+        {
+            return ConfigStepOutcome.NotRun(
+                UpdateStepSkipReason.Skipped,
+                "config: skipped(no-selection)");
+        }
+
+        if (!session.HasConfigStep)
+        {
+            return ConfigStepOutcome.NotRun(
+                UpdateStepSkipReason.NotWired,
+                "config: skipped(not-wired)；本会话没有装配配置落地这一步（生产装配永远提供）");
+        }
+
+        return await session.ApplyConfigAsync(selectedPackageId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>数据落地这一步（C14）。数据包没有"选中"一说 —— 服务器下发哪一代就对齐哪一代。</summary>
+    private static async Task<DataStepOutcome> RunDataStepAsync(
+        UpdateSession session,
+        CancellationToken cancellationToken)
+    {
+        if (!session.HasDataStep)
+        {
+            return DataStepOutcome.NotRun(
+                UpdateStepSkipReason.NotWired,
+                "data: skipped(not-wired)；本会话没有装配数据落地这一步（生产装配永远提供）");
+        }
+
+        return await session.ApplyDataAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// 生产装配（只在"已注册"之后才会被调用）：
-    /// 带令牌的 <see cref="ApiClient"/> + 同一个令牌的下载器 + 既有安装编排。
+    /// 带令牌的 <see cref="ApiClient"/> + 同一个令牌的下载器 + 既有安装编排 + C14 的两步接线。
     /// 下载器是 T4 的 <see cref="HttpProgramPackageSource"/> —— <c>Api/**</c> 没有下载方法，且它是只读区。
     ///
     /// <para><paramref name="httpClient"/> 由 <see cref="UpdateCycle"/> 传来**共用**（T14 C8）：
     /// 两者都实现"外部注入的不归我处置"，所以会话销毁不会顺手关掉这个共享连接池。
     /// 省略它（直接调本方法）时行为与 T12 一致：各自 <c>new</c> 一条。</para>
+    ///
+    /// <para><b>C14</b>：配置/数据两步经 <see cref="ConfigDataSteps"/> 接到<b>同一个</b>
+    /// <see cref="ApiClient"/> 上 —— 令牌与地址只装配一次，三处（检查/配置/数据）看到的服务器是同一台。
+    /// 判重器与目录定位器也各只建一份：它们没有状态，共享不会串味。</para>
     /// </summary>
     public static UpdateSession CreateProductionSession(Uri baseAddress, string deviceToken, HttpClient? httpClient = null)
     {
         var api = new ApiClient(baseAddress, deviceToken, httpClient);
         var source = new HttpProgramPackageSource(baseAddress, deviceToken, httpClient);
 
+        var processChecker = new N1mmProcessChecker();
+        var userDirectoryLocator = new N1mmUserDirectoryLocator();
+
         var service = new ProgramInstallService(
             InstalledVersionProbe.CreateDefault(),
             new ProgramPackageCache(new InstallerCache(), source),
-            new N1mmProcessChecker(),
+            processChecker,
             new ProcessInstallerRunner());
+
+        var synthesis = new ConfigSynthesisService(processChecker, userDirectoryLocator, PhysicalConfigFileSystem.Instance);
+        var steps = new ConfigDataSteps(
+            api,
+            new ConfigApplyService(api, synthesis, processChecker, userDirectoryLocator),
+            new DataPackageApplyService(api, userDirectoryLocator, PhysicalDataFileSystem.Instance));
 
         return new UpdateSession(
             cancellationToken => service.EnsureRecommendedInstalledAsync(api, cancellationToken),
@@ -185,6 +259,8 @@ public sealed class UpdateCycle : IDisposable
             {
                 source.Dispose();
                 api.Dispose();
-            });
+            },
+            applyConfig: steps.ApplyConfigAsync,
+            applyData: steps.ApplyDataAsync);
     }
 }
