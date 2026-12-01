@@ -1,5 +1,7 @@
-﻿bin/
+bin/
 obj/
+dist/
+out/
 *.user
 .scratch/vendor/
 .scratch/evidence/*.log

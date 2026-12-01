@@ -1,0 +1,33 @@
+name: ci
+
+# 纯文档改动不占 Actions 分钟：README/CHANGELOG/docs/AGENTS/CONTEXT/SPEC/tickets 的推送直接跳过。
+on:
+  push:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.github/**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # 三个 csproj 把 RestoreSources 钉在本机 VS 离线源（离线环境必需）。
+      # CI 上有网，用命令行全局属性覆盖成 nuget.org —— 不改 csproj，本机行为一字不动。
+      - name: Restore and build (-m:1)
+        run: dotnet build ClubN1MM.sln -m:1 -p:RestoreSources=https://api.nuget.org/v3/index.json
+
+      # 测试宿主是**普通可执行程序**（本地 vstest testhost 会崩），因此直接跑 dll，不用 dotnet test。
+      - name: Server tests
+        run: dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll
+
+      - name: Client tests
+        run: dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
