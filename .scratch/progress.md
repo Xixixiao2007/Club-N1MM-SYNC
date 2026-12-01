@@ -7,20 +7,30 @@
   **后续会话不得再提示、不得再索取、不得在任何对外文档/Release 里复述令牌细节。**
   代价自知：令牌若被读取，等价于该账号的 GitHub 写权限（建/删仓库、推送、发 Release），直到自然过期或吊销。
 
+## v0.2.0 已发布（C16，2026-12-01）—— **批次已收尾，仓库与远程一致**
+
+| 项 | 值 |
+|---|---|
+| Release | https://github.com/Xixixiao2007/Club-N1MM-SYNC/releases/tag/v0.2.0（tag `v0.2.0`，非 draft） |
+| 远程 CI | **success** — run [46599747406](https://github.com/Xixixiao2007/Club-N1MM-SYNC/actions/runs/46599747406)，job `build-and-test` 绿，head `f86fe02` |
+| 资产 | `ClubN1MM-server-v0.2.0-win-x64.zip`（172283 B, `8f9b11e0…`）、`ClubN1MM-client-v0.2.0-win-x64.zip`（226372 B, `13d6160c…`）、`SHA256SUMS.txt` —— 回读 digest 与本地逐个一致 |
+| 版本号 | 全局 `Directory.Build.props` **0.2.0**；`src/Client` 的 csproj 原来写死 `0.1.0` **盖过全局**（首包 `FileVersion=0.1.0.0`），已改 0.2.0 并复验 `0.2.0.0` |
+| 推送范围 | `c90a2a8..f86fe02` 共 11 个提交 + tag `v0.2.0`；推完 `git status` 为空、本地 = 远程 |
+
 ## 明天开工第一件事（下一会话照此执行）
 
 1. **开新会话**，先读本文件 + `CONTEXT.md` + **`AGENTS.md`**（权威环境约定）+ `tickets/README.md`，再核对 `git log --oneline -3` 与工作区是否干净。
-   正确快照：`git status` **为空**；`git log` 顶部是 C14 的提交（其下一条 = C13 提交）。
-2. **下一步候选**（都要 human 指派）：v0.2 队列的下一张是 **C15（主窗配置下拉 + 状态呈现，D22 留给它）**；
-   另有 `.scratch/issues/I4-c14-followups.md` 的 TICKET-1/TICKET-2（C14 审查债务，TICKET-1 需 human 拍板行格式）
-   与 `.scratch/issues/I2-c12-followups.md` 的 D1–D6。
+   正确快照：`git status` **为空**；`git log` 顶部是 `f86fe02`（v0.2.0 发布提交）。
+2. **下一步候选**（都要 human 指派）：**C15（主窗配置下拉 + 状态呈现，D22 留给它）**；
+   另有 `.scratch/issues/I4-c14-followups.md` 的 TICKET-1/TICKET-2（TICKET-1 需 human 拍板日志行格式）
+   与 `.scratch/issues/I2-c12-followups.md` 的 D1–D6（**D1 需 human 拍板**：空数据包清单该算成功还是失败）。
 3. **派活前先跑票面体检**：`powershell -File dsh\tools\check-ticket.ps1 -Ticket tickets\<票>.md`（要新建的路径用 `-ExpectNew` —— **传单个通配符**，这个 bash 包装层传逗号数组不可靠）。
-4. **正式票**：T0–T15 + C1 + C8 + C9 + C11 + C12 + C13 + C14 全部收口。
+4. **正式票**：T0–T15 + C1 + C8 + C9 + C11 + C12 + C13 + C14 + C16 全部收口。
 5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch <票>.md -MaxMinutes 45`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
 
-**更新时间**：2026-12-01（C14 = v0.2 第四票 / 更新周期接线，**已本地提交、未 push**）
+**更新时间**：2026-12-01（v0.2.0 已发布、CI 绿、远程与本地一致）
 
-**阶段**：v0.2 实现　**HEAD**：见 git log（顶部 = C14 提交；其下一条 = C13 提交）
+**阶段**：v0.2 完成 / v0.3 未开　**HEAD**：`f86fe02`（已推送）
 
 ## v0.1.0 已发布（C10）—— 源码 + GitHub Release
 
