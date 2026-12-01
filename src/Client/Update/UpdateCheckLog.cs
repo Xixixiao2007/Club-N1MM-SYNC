@@ -31,9 +31,9 @@ public interface IUpdateCheckLog
 /// <summary>
 /// 有界的单行日志：`%LOCALAPPDATA%\ClubN1MM\update-check.log`（与 settings.json 同目录）。
 ///
-/// 行格式（恰好四项，脚本可 grep）：
+/// 行格式（**一次周期一行**，脚本可 grep；D24 把两项配置/数据标识追加在同一行）：
 /// <code>
-/// 2026-11-03T09:15:42Z status=Skipped reason=Frozen exit=0
+/// 2026-11-03T09:15:42Z status=Skipped reason=Frozen exit=0 config=applied data=applied
 /// </code>
 /// <list type="bullet">
 ///   <item><b>UTC ISO-8601</b>：固定宽度 + 显式 <c>Z</c>，跨时区/跨机器可比较。</item>
@@ -41,14 +41,19 @@ public interface IUpdateCheckLog
 ///         注册行用 <see cref="ScheduledTaskOutcome"/> 枚举名（票尾第 6 条的词表，不新造一套）。</item>
 ///   <item><b>reason</b>：与 stdout 的 <c>reason:</c> 行同义；没有安装结局时写 <c>-</c>。</item>
 ///   <item><b>exit</b>：<see cref="UpdateCheckRunner.ExitCodeFor"/> 或 <see cref="ScheduledTaskResult.ExitCode"/>。</item>
+///   <item><b>config / data</b>（C18 / D24）：配置步与数据步的结局标识，由
+///         <see cref="StepName"/> **唯一**产出；没有该步结局（例如注册行）写 <c>-</c>。
+///         形状是闭的：纯 ASCII 小写 kebab（或占位符 <c>-</c> / <c>unknown</c>），不含空白；
+///         取值来自三个步进结局枚举（见 <see cref="StepName"/>）。</item>
 /// </list>
 ///
 /// <para><b>有界</b>：单文件上限 <see cref="MaxBytes"/>（64 KB），超限时从**行首**截断、只保留尾部
 /// （按行对齐 —— 宁可少一行，不留半行）。单行长度由 <see cref="MaxReasonLength"/> 兜住，
 /// 所以"保尾部"永远能保住最近若干条记录，不会退化成砍字节。</para>
 ///
-/// <para><b>令牌纪律</b>（票尾第 6 条）：只写 status / reason / exit 三项，
-/// reason 来自枚举名或 <see cref="ScheduledTaskResult.Message"/>（exe 路径 + 用户名），
+/// <para><b>令牌纪律</b>（票尾第 6 条）：只写 status / reason / exit 与两步标识（config / data），
+/// 其中 reason 来自枚举名或 <see cref="ScheduledTaskResult.Message"/>（exe 路径 + 用户名），
+/// 两步标识来自 <see cref="StepName"/> 的固定词表 —— 都不是自由文本。
 /// 设备令牌从不经过这里 —— 既有 <c>AC1_token_on_disk_is_encrypted_not_plaintext</c> 会把同目录
 /// 每个文件都读一遍找令牌明文，所以这条不是"注意一下"，是机械可判定的。</para>
 ///
@@ -69,6 +74,21 @@ public sealed class UpdateCheckLog : IUpdateCheckLog
     /// "按行对齐保尾部"就会失效。
     /// </summary>
     public const int MaxReasonLength = 200;
+
+    /// <summary>
+    /// 某个字段"本次没有内容"时的占位符（与 stdout 的 <c>reason: -</c> 同一套习惯）。
+    /// 配置/数据两步没用上时（注册行）也写它 —— 行数因此永远是固定的五项。
+    /// </summary>
+    public const string NotProvided = "-";
+
+    /// <summary>
+    /// 步骤标识落到词表之外时的**固定**替代值（C18 AC2）。它不是"兜底文案"，而是值域的一员：
+    /// 正因为它固定，日志里出现它就说明"有人往稳定名里塞了自由文本" —— 可 grep、可告警。
+    /// </summary>
+    public const string UnknownStepName = "unknown";
+
+    /// <summary>步骤标识的长度上限。稳定名是枚举名级别的东西，超长即视为不是稳定名。</summary>
+    public const int MaxStepNameLength = 48;
 
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
     private const string TruncationSuffix = "...";
@@ -108,7 +128,14 @@ public sealed class UpdateCheckLog : IUpdateCheckLog
         ArgumentNullException.ThrowIfNull(outcome);
 
         var reason = outcome.Install is { } install ? install.Reason.ToString() : "-";
-        return TryAppendLine(FormatLine(_clock(), outcome.Status.ToString(), reason, exitCode));
+        return TryAppendLine(
+            FormatLine(
+                _clock(),
+                outcome.Status.ToString(),
+                reason,
+                exitCode,
+                StepName(outcome.Config?.Status),
+                StepName(outcome.Data?.Status)));
     }
 
     /// <inheritdoc />
@@ -116,16 +143,35 @@ public sealed class UpdateCheckLog : IUpdateCheckLog
     {
         ArgumentNullException.ThrowIfNull(registration);
 
+        // 注册行没有配置/数据两步（登记完成时它们还不存在）：写占位符，保持**全文件一种行格式**
+        // （D24 的代价说明；与既有 reason 的 `-` 同一套习惯）。
         return TryAppendLine(
-            FormatLine(_clock(), registration.Outcome.ToString(), registration.Message, registration.ExitCode));
+            FormatLine(
+                _clock(),
+                registration.Outcome.ToString(),
+                registration.Message,
+                registration.ExitCode,
+                StepName(stepStatus: null),
+                StepName(stepStatus: null)));
     }
 
     /// <summary>
-    /// 生成一行（不含行尾）。纯函数：时间、状态、原因、退出码 → 定长前缀 + 单行文本。
+    /// 生成一行（不含行尾）。纯函数：时间、状态、原因、退出码、两步标识 → 定长前缀 + 单行文本。
     ///
     /// 时间统一折算到 UTC 再格式化：注入的时钟即便带偏移，落盘也永远是 UTC。
+    ///
+    /// <para><b>D24</b>：既有四项（<c>status</c> / <c>reason</c> / <c>exit</c>，连同时间戳）的**顺序与拼写不变**，
+    /// 两步标识<b>追加在行尾</b> —— 追加而不插入，才能让"原有部分逐字不变"可被比对。</para>
     /// </summary>
-    public static string FormatLine(DateTimeOffset nowUtc, string status, string reason, int exitCode)
+    /// <param name="configName">配置步入日志的标识（必须由 <see cref="StepName"/> 产出）。</param>
+    /// <param name="dataName">数据步入日志的标识（同上）。</param>
+    public static string FormatLine(
+        DateTimeOffset nowUtc,
+        string status,
+        string reason,
+        int exitCode,
+        string configName,
+        string dataName)
         => string.Concat(
             nowUtc.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture),
             " status=",
@@ -133,7 +179,86 @@ public sealed class UpdateCheckLog : IUpdateCheckLog
             " reason=",
             Flatten(reason),
             " exit=",
-            exitCode.ToString(CultureInfo.InvariantCulture));
+            exitCode.ToString(CultureInfo.InvariantCulture),
+            " config=",
+            Flatten(configName),
+            " data=",
+            Flatten(dataName));
+
+    /// <summary>
+    /// 配置步 / 数据步写进日志时的标识 —— <b>唯一的产出点</b>（C18 AC2 / D24）。
+    ///
+    /// <para><b>为什么是"枚举名 → kebab"的机械变换，而不是一张手工对照表</b>：
+    /// 两侧一共 19 个稳定名（<see cref="ConfigApplyStatus"/> 7 + <see cref="DataPackageApplyStatus"/> 7 +
+    /// <see cref="UpdateStepSkipReason"/> 5），手工表要逐条维护，正是 AC2 禁止的"两处各拼一份"。
+    /// 机械变换的完备性由枚举本身保证：将来加了一个结局，标识自动跟着出来。</para>
+    ///
+    /// <para><b>与 C17 同源</b>：C17 给空数据包定的稳定名 <c>refused-empty-package</c> 本身就是
+    /// <see cref="DataPackageApplyStatus.RefusedEmptyPackage"/> 的 kebab 形态，而本变换**幂等** ——
+    /// 于是"两条路径"（C17 的例外映射 / 本函数的机械变换）必然给出同一个字符串，不需要第二张表对齐。</para>
+    ///
+    /// <para>参数是各步的稳定名（<see cref="ConfigStepOutcome.Status"/> / <see cref="DataStepOutcome.Status"/>），
+    /// 不是自由文本；<c>null</c> / 空白 = 没有该步结局（注册行），写占位符 <see cref="NotProvided"/>。</para>
+    ///
+    /// <para><b>形状护栏</b>（AC2 的"值域固定、纯 ASCII、不含空白"要结构性成立）：变换结果必须落在
+    /// <c>[a-z0-9-]</c>、不以 <c>-</c> 开头结尾、长度 ≤ <see cref="MaxStepNameLength"/>；
+    /// 否则折叠成 <see cref="UnknownStepName"/>。于是**任何**输入都不可能把空格、下划线、
+    /// 非 ASCII 字符带进日志 —— 这不是靠 <see cref="Flatten"/> 事后压平得到的观感。</para>
+    ///
+    /// <para><b>护栏管的是形状，不是枚举词表</b>：一个恰好长得像 kebab 的非枚举文本（例如
+    /// <c>custom-thing</c>）会原样通过 —— 它本身已经满足"固定、ASCII、无空白"，落盘是安全的。
+    /// <b>取值</b>的完备性（三个步进结局枚举的每个名字都映射成什么）由 <c>UpdateCheckLogTests</c>
+    /// 的 <c>AC2_…</c> 逐枚举钉住：新增结局而词表没跟上时，那条用例会红 —— 这就是"词汇表变更
+    /// 一次一条、可回溯"的机械保证。</para>
+    /// </summary>
+    public static string StepName(string? stepStatus)
+    {
+        if (string.IsNullOrWhiteSpace(stepStatus))
+        {
+            return NotProvided;
+        }
+
+        var builder = new StringBuilder(stepStatus.Length + 4);
+        foreach (var c in stepStatus)
+        {
+            if (char.IsUpper(c))
+            {
+                if (builder.Length > 0)
+                {
+                    builder.Append('-');
+                }
+
+                builder.Append(char.ToLowerInvariant(c));
+                continue;
+            }
+
+            builder.Append(c);
+        }
+
+        var name = builder.ToString();
+        if (name.Length is 0 or > MaxStepNameLength || name[0] == '-' || name[^1] == '-')
+        {
+            return UnknownStepName;
+        }
+
+        return IsLowerKebab(name) ? name : UnknownStepName;
+    }
+
+    /// <summary>是否只由 <c>[a-z0-9-]</c> 组成（值域形状的唯一判据）。</summary>
+    private static bool IsLowerKebab(string name)
+    {
+        foreach (var c in name)
+        {
+            if (c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-')
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// 追加一行；行尾用 <c>\n</c>（不是 <see cref="Environment.NewLine"/>）。
@@ -229,7 +354,7 @@ public sealed class UpdateCheckLog : IUpdateCheckLog
 
     /// <summary>
     /// 把任意文本压成单行：**连续空白（含 CR/LF/TAB 等控制字符）压成一个空格**、去掉首尾空白、超长截断。
-    /// 空文本写 <c>-</c>，保持"四项定长"（与 stdout 的占位符一致）。
+    /// 空文本写 <see cref="NotProvided"/>，保持行内字段不塌陷（与 stdout 的占位符一致）。
     /// </summary>
     /// <remarks>
     /// 压成**一个**空格而不是逐字符替换：<c>\r\n</c> 是一个换行（不是两个），
@@ -239,7 +364,7 @@ public sealed class UpdateCheckLog : IUpdateCheckLog
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return "-";
+            return NotProvided;
         }
 
         var builder = new StringBuilder(text.Length);

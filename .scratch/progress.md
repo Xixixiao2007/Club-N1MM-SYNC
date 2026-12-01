@@ -21,7 +21,7 @@
 
 **遗留问题修复批**：`C17 → C18 → C19 → C20 → C21`，**末点 C21**。批内**不逐票推送**，批末一次推 + 核一次 CI。
 
-- 当前位置：**C17 已收口 → C18 待开工**（C17 由 BATCH-1 第 1 票会话收口）；C19–C21 未开工
+- 当前位置：**C18 已收口 → C19 待开工**（C17 / C18 分别由 BATCH-1 第 1 / 2 票会话收口）；C20–C21 未开工
 - 推送检查点：最后一次推送 = `f86fe02`（v0.2.0）；`f86fe02` 之后的本地提交**全部待推**
 - **每票收口的定义**：三条命令全绿（强制 `-t:Rebuild`）+ `/code-review` 干净 + 本地 commit
   + 更新 `batch-state.md` 进度行（**命令 + 退出码 + 证据路径**三要素）+ 更新本文件
@@ -40,6 +40,25 @@
   `Client.Tests.dll` → 0（**291/0**，基线 288 → +3）；原始输出 `C17-closure2-*.log`。
 - **变异检验**：M1（撤映射）290/1、M2（空包报 Applied）288/3，红的正是该红的用例。
 - **没做**：C18（`update-check.log` 的 `config=`/`data=`，D24）留给下一会话；本批**仍未 push**。
+
+## C18 已收口（BATCH-1 第 2 票，`update-check.log` 同行追加两步标识，D24）
+
+- **病**：T15 的日志每周期只记 `status/reason/exit` 三项结局 —— 配置步与数据步发生了什么事，落盘后无从查起。
+- **改 2 个源文件**（票面触摸集 3 个，实测收紧 2 个）：
+  `src/Client/Update/UpdateCheckLog.cs`（新增**唯一**产出点 `StepName`：枚举名 → kebab 机械变换 + 形状护栏；
+  `FormatLine` 四参 → 六参，行尾追加 `config=`/`data=`；注册行同样六参、占位 `-`，全文件一种行格式）；
+  `tests/Client.Tests/UpdateCheckLogTests.cs`（+3 条用例、**改 1 条**既有断言）。
+  票面列的 `UpdateCycle.cs` **不需要改**（`TryAppend` 已收到带 `Config`/`Data` 的 `UpdateCycleOutcome`）。
+- **既有断言只改 1 条**（逐条点名在证据 §3）：`AC3_append_writes_one_utc_status_reason_exit_line` 的
+  逐字期望串追加 ` config=- data=-`（D24 授权）。其余 `Contains`/`StartsWith` 类断言逐个判过，全是行为断言，未动。
+- **证据**：`.scratch/evidence/C18.md`；收口命令与退出码：
+  `dotnet build … -t:Rebuild` → 0（0 错 0 警）、`Server.Tests.dll` → 0（**85/0**）、
+  `Client.Tests.dll` → 0（**294/0**，基线 291 → +3）；原始输出 `C18-closure2-*.log`。
+- **变异检验**：M1（去掉 `config=` 段）291/3、M2（`StepName` 退化成恒等）291/3，红的正是该红的用例。
+- **设计选择**（票面唯一需要判断处）：机械 kebab 变换而非手工词表 —— 与 C17 的 `refused-empty-package`
+  同构收敛（变换幂等），词表完备性由 `AC2_…` 用例**逐枚举**钉住；建议词表里 `skipped(no-selection)`
+  改成 `skipped`（data 侧的 `Skipped` 是"没下发数据包"，加括号会撒谎），偏离已在证据 §7 记账。
+- **没做**：C19（`data-landing-debt`）留给下一会话；本批**仍未 push**。
 
 ## 明天开工第一件事（下一会话照此执行）
 

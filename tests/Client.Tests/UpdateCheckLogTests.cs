@@ -1,3 +1,5 @@
+using ClubN1MM.Client.Config;
+using ClubN1MM.Client.Data;
 using ClubN1MM.Client.Installer;
 using ClubN1MM.Client.Security;
 using ClubN1MM.Client.Storage;
@@ -72,10 +74,138 @@ public sealed class UpdateCheckLogTests
 
         var text = File.ReadAllText(log.FilePath);
         Assert.AreEqual(
-            "2026-11-03T09:15:42Z status=Skipped reason=Frozen exit=0",
+            "2026-11-03T09:15:42Z status=Skipped reason=Frozen exit=0 config=- data=-",
             text.TrimEnd('\n', '\r'),
-            "单行、UTC ISO-8601 时间 + status + reason + exit —— 恰好四项（AC3）");
+            "单行、UTC ISO-8601 时间 + 既有四项 + 同行追加的两步标识（T15 AC3；D24 改成五项）；"
+            + "没装配两步时与 stdout 一样写占位符");
         Assert.AreEqual(1, Lines(text).Length, "一次 --check 只追加一行");
+    }
+
+    // ---------- C18：同一行记上配置/数据两步（D24） ----------
+
+    [TestMethod]
+    public void AC1_a_full_cycle_writes_exactly_one_line_with_five_fields()
+    {
+        using var temp = new TempRoot("c18-log-five-fields");
+        var log = NewLog(temp);
+        var outcome = new UpdateCycleOutcome(
+            UpdateCycleStatus.Skipped,
+            "已是最新",
+            Install(ProgramInstallStatus.Skipped, ProgramInstallReason.Frozen),
+            new ConfigStepOutcome(nameof(ConfigApplyStatus.Applied), "配置已生效", Apply: null),
+            new DataStepOutcome(nameof(DataPackageApplyStatus.Applied), "数据已一致", Apply: null));
+
+        Assert.IsTrue(log.TryAppend(outcome, 0), "正常路径必须报告写入成功");
+
+        var text = File.ReadAllText(log.FilePath);
+        Assert.AreEqual(
+            "2026-11-03T09:15:42Z status=Skipped reason=Frozen exit=0 config=applied data=applied",
+            text.TrimEnd('\n', '\r'),
+            "一次周期仍然恰好一行：既有四项顺序不变 + 同行追加两步标识（AC1/AC4①）");
+        Assert.AreEqual(1, Lines(text).Length, "一次 --check 只追加一行（D24：不另起一行）");
+    }
+
+    [TestMethod]
+    public void AC2_the_step_names_are_one_closed_vocabulary_shared_by_both_steps()
+    {
+        // AC2 / D24：config= 与 data= 的值域是**同一个固定词表**，且只由 UpdateCheckLog.StepName 产出。
+        // 这里把三个枚举的全部稳定名逐个钉住 —— 将来加结局时这条会红，逼着"词汇表变更一次一条、可回溯"。
+        // 每行都带**所属枚举**：否则"只给某个枚举加了一个名字与另一个枚举相同的结局"会漏过绿灯。
+        var expected = new (Type Step, string Status, string Token)[]
+        {
+            (typeof(ConfigApplyStatus), nameof(ConfigApplyStatus.Applied), "applied"),
+            (typeof(ConfigApplyStatus), nameof(ConfigApplyStatus.RefusedNotInstalled), "refused-not-installed"),
+            (typeof(ConfigApplyStatus), nameof(ConfigApplyStatus.RefusedN1mmRunning), "refused-n1mm-running"),
+            (typeof(ConfigApplyStatus), nameof(ConfigApplyStatus.RefusedSynthesis), "refused-synthesis"),
+            (typeof(ConfigApplyStatus), nameof(ConfigApplyStatus.FailedDownload), "failed-download"),
+            (typeof(ConfigApplyStatus), nameof(ConfigApplyStatus.FailedChecksum), "failed-checksum"),
+            (typeof(ConfigApplyStatus), nameof(ConfigApplyStatus.FailedSynthesis), "failed-synthesis"),
+            (typeof(DataPackageApplyStatus), nameof(DataPackageApplyStatus.Applied), "applied"),
+            (typeof(DataPackageApplyStatus), nameof(DataPackageApplyStatus.RefusedNotInstalled), "refused-not-installed"),
+            (typeof(DataPackageApplyStatus), nameof(DataPackageApplyStatus.RefusedUnknownFile), "refused-unknown-file"),
+            (typeof(DataPackageApplyStatus), nameof(DataPackageApplyStatus.RefusedEmptyPackage), "refused-empty-package"),
+            (typeof(DataPackageApplyStatus), nameof(DataPackageApplyStatus.FailedDownload), "failed-download"),
+            (typeof(DataPackageApplyStatus), nameof(DataPackageApplyStatus.FailedChecksum), "failed-checksum"),
+            (typeof(DataPackageApplyStatus), nameof(DataPackageApplyStatus.FailedWrite), "failed-write"),
+            (typeof(UpdateStepSkipReason), nameof(UpdateStepSkipReason.Skipped), "skipped"),
+            (typeof(UpdateStepSkipReason), nameof(UpdateStepSkipReason.NotOffered), "not-offered"),
+            (typeof(UpdateStepSkipReason), nameof(UpdateStepSkipReason.NotEnrolled), "not-enrolled"),
+            (typeof(UpdateStepSkipReason), nameof(UpdateStepSkipReason.CheckFailed), "check-failed"),
+            (typeof(UpdateStepSkipReason), nameof(UpdateStepSkipReason.NotWired), "not-wired"),
+        };
+
+        foreach (var (_, status, token) in expected)
+        {
+            Assert.AreEqual(token, UpdateCheckLog.StepName(status), $"步骤稳定名 {status} 的日志标识");
+        }
+
+        // 闭集的第一半：**每个枚举各自**的每个取值都在词表里有一条（少一条 → 这里红）。
+        // 按枚举分组比对，而不是先按名字去重：后者对"两个枚举有同名结局"的重复是瞎的。
+        foreach (var step in new[] { typeof(ConfigApplyStatus), typeof(DataPackageApplyStatus), typeof(UpdateStepSkipReason) })
+        {
+            CollectionAssert.AreEquivalent(
+                Enum.GetNames(step),
+                expected.Where(e => e.Step == step).Select(e => e.Status).ToArray(),
+                $"{step.Name} 的每一个结局都必须在词表里恰好有一条（新增结局时这条会红）");
+        }
+
+        // 闭集的第二半：词表值的形状（AC2 的"固定、纯 ASCII、不含空格"是**值域本身**的要求，
+        // 不是靠 Flatten 事后压平出来的观感）
+        foreach (var (_, _, token) in expected)
+        {
+            Assert.IsTrue(
+                token.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'),
+                $"词表值 {token} 必须是纯 ASCII 小写 kebab");
+        }
+
+        // 与 C17 同源：C17 的稳定名本身就是 kebab，本变换必须幂等、且两条路径收敛到同一个字符串
+        Assert.AreEqual(
+            "refused-empty-package",
+            UpdateCheckLog.StepName("refused-empty-package"),
+            "C17 已有的稳定名必须原样通过（变换幂等）");
+        Assert.AreEqual(
+            UpdateCheckLog.StepName(nameof(DataPackageApplyStatus.RefusedEmptyPackage)),
+            UpdateCheckLog.StepName("refused-empty-package"),
+            "C17 的例外映射与本函数的机械变换必须收敛到同一个标识（AC2：不得两处各拼一份）");
+
+        // 值域是闭集：非词表输入（自由文本 / 带空格 / 非 ASCII / 下划线）一律折叠成固定值，
+        // **绝不**把原文写进日志 —— 否则"词表固定"就只是"看起来没空格"。
+        foreach (var junk in new[] { "a b", "配置已生效", "Applied,", "not_wired", "refused empty package" })
+        {
+            Assert.AreEqual(
+                "unknown",
+                UpdateCheckLog.StepName(junk),
+                $"非词表输入 \"{junk}\" 不得原样落盘（值域必须固定、可 grep）");
+        }
+
+        Assert.AreEqual(UpdateCheckLog.NotProvided, UpdateCheckLog.StepName(null), "没有该步结局 → 占位符");
+        Assert.AreEqual(UpdateCheckLog.NotProvided, UpdateCheckLog.StepName("   "), "空白也算没有该步结局");
+    }
+
+    [TestMethod]
+    public void AC4_an_abnormal_step_outcome_still_writes_one_line_with_the_right_name()
+    {
+        using var temp = new TempRoot("c18-log-abnormal-step");
+        var log = NewLog(temp);
+
+        // 配置步：N1MM 正在运行 → 拒绝（D7 硬约束）；数据步：零成员数据包 → C17 的 refused-empty-package。
+        // 两个都是**异常结局**，但落盘仍然是一行，且标识必须正确。
+        var outcome = new UpdateCycleOutcome(
+            UpdateCycleStatus.Skipped,
+            "已是最新",
+            Install(ProgramInstallStatus.Skipped, ProgramInstallReason.Frozen),
+            new ConfigStepOutcome(nameof(ConfigApplyStatus.RefusedN1mmRunning), "N1MM 正在运行，未改动任何文件", Apply: null),
+            new DataStepOutcome("refused-empty-package", "零成员数据包，一个字节都没写", Apply: null));
+
+        Assert.IsTrue(log.TryAppend(outcome, 0), "异常结局同样要落盘（日志是观测，不是功能）");
+
+        var text = File.ReadAllText(log.FilePath);
+        Assert.AreEqual(
+            "2026-11-03T09:15:42Z status=Skipped reason=Frozen exit=0"
+            + " config=refused-n1mm-running data=refused-empty-package",
+            text.TrimEnd('\n', '\r'),
+            "异常结局也只占一行，且两步标识正确（AC4②）");
+        Assert.AreEqual(1, Lines(text).Length, "异常结局也不许拆成多行（D24）");
     }
 
     [TestMethod]
