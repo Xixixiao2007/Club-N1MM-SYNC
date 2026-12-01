@@ -10,9 +10,33 @@
    最顺的一条下一步 = **客户端消费数据包**（C1 已把端点备好，见「其余候选」表第一行）。
 5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch <票>.md -MaxMinutes 45`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
 
-**更新时间**：2026-11-04（C9 收口）
+**更新时间**：2026-11-04（C10 = v0.1.0 已发布）
 
-**阶段**：Implement（指挥模式）　**HEAD**：C9 提交（在本文件快照之下）
+**阶段**：Release 收口　**HEAD**：见 git log（v0.1.0 tag 指向 C10 提交）
+
+## v0.1.0 已发布（C10）—— 源码 + GitHub Release
+
+| 项 | 值 |
+|---|---|
+| 仓库 | https://github.com/Xixixiao2007/Club-N1MM-SYNC（public，MIT） |
+| Release | https://github.com/Xixixiao2007/Club-N1MM-SYNC/releases/tag/v0.1.0 |
+| 资产 | `ClubN1MM-server-v0.1.0-win-x64.zip`(172290 B, `d32fc114…4c162`)、`ClubN1MM-client-v0.1.0-win-x64.zip`(199108 B, `b28c98ce…5863b`)、`SHA256SUMS.txt` —— 回读 digest 与本地逐个一致 |
+| 形态 | **框架依赖**发布（构建机离线拿不到 self-contained 的 runtime pack）：服务器需 .NET 8 ASP.NET Core Runtime，客户端需 .NET 8 Desktop Runtime |
+| 冒烟 | 本机实测：起服务端 → 打印管理员邀请码 → `POST /api/enroll` 201/200（role=admin, can_upload=true）→ 带令牌 `GET /api/state` 200 |
+
+**本机网络事实（下次发版直接用，别再试错）**：
+- `api.github.com` **直连通**（走代理反而失败）；`github.com:443` **只有走代理才通**（本机代理端口 22545，由注册表 `ProxyServer` 现查）。
+- **Git Data API 不能在空仓库建 blob/tree/commit**（409 `Git Repository is empty`）→ 新仓库首次推送只能走 `git push`。
+- git 的 `http.https://github.com/.proxy`（**url 作用域**）优先级高于 `http.proxy`；全局 `.gitconfig` 里钉的是旧端口 9876，直接改 `http.proxy` 不生效。
+- 沙箱内凭据助手（manager/wincred）必失败（`sh -c` 建命名管道被拒）→ 用 `http.extraHeader` 注入 Basic（`x-access-token:<PAT>`）。
+- 脚本：`dsh/tools/gh_push_git.py`（推送）、`gh_release.py`（建 Release + 上传资产 + 回读）、`gh_ci_wait.py`（等 CI 结论）。
+
+## 下一步（v0.2 待办，按阻塞顺序）
+
+1. **配置包下载 + 合成接线**：合成器零调用方，配置包也没有下载方法 —— 不做这张，D6/D7 在成员机上等于不存在
+2. **客户端消费数据包**（C7）：`/files` 端点已备好，客户端仍零引用
+3. **共享层制作链路**：导出时剥离凭据与音频键（C9 已让本机不被覆盖，导出侧仍可能带上去）
+4. 界面文案（C6）与定时数据刷新（C4）
 
 ## 已完成（20 项，服务端 85 + 客户端 214 = 299 条测试全绿）
 
