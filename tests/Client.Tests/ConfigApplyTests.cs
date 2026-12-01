@@ -29,7 +29,7 @@ public sealed class ConfigApplyTests
     // ---------------------------------------------------------------- AC1
 
     [TestMethod]
-    public async Task AC1_download_streams_to_disk_and_verifies_against_state_configs_sha256()
+    public async Task AC1_download_streams_to_disk_and_verifies_against_the_given_snapshot_sha256()
     {
         using var root = new ConfigTempRoot();
         var sharedText = ConfigIniText.Shared();
@@ -41,15 +41,18 @@ public sealed class ConfigApplyTests
         using var api = new ApiClient(server.BaseAddress, "token-c11");
 
         var destination = root.Combine("club-shared.ini");
-        await api.DownloadConfigPackageAsync(packageId, destination);
+
+        // C21：入参是调用方从**它刚读到的那次** /api/state 里挑出的 option（同一快照），不是裸 packageId
+        await api.DownloadConfigPackageAsync(Package(packageId, sha), destination);
 
         CollectionAssert.AreEqual(bytes, File.ReadAllBytes(destination), "落盘字节必须与服务器正文一致");
 
-        // 期望值来自 /api/state 的 configs[]：先拉状态，再下字节
-        Assert.AreEqual(2, server.Requests.Count, "应只发 /api/state 与 /download 两次请求");
-        Assert.AreEqual("/api/state", server.Requests[0].Target);
-        Assert.AreEqual($"/api/packages/{packageId:D}/download", server.Requests[1].Target);
-        Assert.AreEqual("Bearer token-c11", server.Requests[1].Header("Authorization"), "下载必须带设备令牌（D11）");
+        // 期望值仍是"服务器声明的 sha256"（configs[].sha256），只是那次读取由调用方做、快照递下来
+        Assert.AreEqual(1, server.Requests.Count, "C21：下载配置包只有一次往返（/download）；读 state 已上移给调用方");
+        Assert.AreEqual($"/api/packages/{packageId:D}/download", server.Requests[0].Target);
+        Assert.AreEqual("Bearer token-c11", server.Requests[0].Header("Authorization"), "下载必须带设备令牌（D11）");
+        Assert.AreEqual(0, server.Requests.Count(r => r.Target == "/api/state"),
+            "C21：下载层不许再自己发 /api/state（否则一个周期又会读出 3 次状态）");
         Assert.AreEqual(0, Directory.GetFiles(root.Root, "*.part").Length, "成功路径不得残留临时文件");
     }
 
@@ -157,7 +160,8 @@ public sealed class ConfigApplyTests
         var packageId = Guid.NewGuid();
         var cacheRoot = root.Combine("cache");
 
-        // /api/state 正常，/download 500（"包体文件缺失"的形状）
+        // 服务层不再回查状态（C21）：唯一那次往返就是 /download，且它 500（"包体文件缺失"的形状）。
+        // 这条也让"隐式多读一次 state"无处藏身 —— 有第二次往返就会被下面的目标集合断言抓到。
         using var server = new LoopbackHttpServer(request => request.Target == "/api/state"
             ? CannedResponse.Ok(StateJson(packageId, sha))
             : CannedResponse.Status(500, "{\"error\":\"包体文件缺失\"}"));
@@ -167,6 +171,10 @@ public sealed class ConfigApplyTests
         var outcome = await service.ApplyAsync(Package(packageId, sha));
 
         Assert.AreEqual(ConfigApplyStatus.FailedDownload, outcome.Status, outcome.Message);
+        CollectionAssert.AreEqual(
+            new[] { $"/api/packages/{packageId:D}/download" },
+            server.Requests.Select(request => request.Target).ToArray(),
+            "C21：下载失败路径也只许有 /download 这一次往返，不许再读一次 /api/state");
         Assert.AreEqual(0, CountFiles(cacheRoot), "失败路径不得留下半个文件（含 .part）");
     }
 
@@ -243,7 +251,8 @@ public sealed class ConfigApplyTests
 
         // 下载物已丢弃（含临时文件）
         Assert.AreEqual(0, CountFiles(cacheRoot), "校验失败必须丢弃下载物");
-        Assert.AreEqual(2, server.Requests.Count, "校验失败就该停在这里，不重试、不继续");
+        Assert.AreEqual(1, server.Requests.Count,
+            "C21：校验失败就该停在这里（只有 /download 一次往返），不重试、不再读一次状态");
     }
 
     // ---------------------------------------------------------------- AC4
@@ -297,7 +306,8 @@ public sealed class ConfigApplyTests
         Assert.IsFalse(first.FromCache);
 
         var requestsAfterFirst = server.Requests.Count;
-        Assert.IsTrue(requestsAfterFirst >= 2, "第一次应至少发 /api/state + /download，实得 " + requestsAfterFirst);
+        Assert.AreEqual(1, requestsAfterFirst,
+            "第一次应用应恰好一次 /download（C21：不再有那次内部 /api/state 往返）");
 
         var second = await service.ApplyAsync(Package(packageId, sha));
 
@@ -322,7 +332,7 @@ public sealed class ConfigApplyTests
         using var api = new ApiClient(server.BaseAddress, "token-c11");
 
         await Assert.ThrowsExceptionAsync<ConfigPackageChecksumException>(
-            () => api.DownloadConfigPackageAsync(packageId, destination));
+            () => api.DownloadConfigPackageAsync(Package(packageId, declaredSha), destination));
 
         Assert.IsFalse(File.Exists(destination), "校验不过的文件绝不许出现在目标路径上");
         Assert.AreEqual(0, Directory.GetFiles(root.Root, "*.part").Length, "临时文件必须被清理");

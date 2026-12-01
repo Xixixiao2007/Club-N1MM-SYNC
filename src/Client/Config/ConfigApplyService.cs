@@ -61,6 +61,11 @@ public sealed class ConfigApplyService
     /// <summary>
     /// 让选中的配置包在本机生效：下载（或命中缓存）→ 校验 → 合成 → 原子写盘。
     ///
+    /// <para><b>C21 的调用契约</b>：<paramref name="selected"/> 必须是<b>本周期刚从 <c>/api/state</c> 读到的那个
+    /// <see cref="ConfigOption"/></b>（生产路径上就是 <c>ConfigDataSteps</c> 懒取那次快照里的 <c>configs[]</c> 条目）。
+    /// 下载层按<b>它声明的</b> <c>sha256</c> 校验，不再自己回查一次状态 —— 这是 C21 消除"一个周期读三次状态"的方式：
+    /// 读 state 的责任在**已经读过 state 的调用方**，快照显式递下来。校验本身一点没松（见 <see cref="ApiClient"/>）。</para>
+    ///
     /// <para>永不抛"应用失败"式异常（调用方主动取消除外）：一律返回 <see cref="ConfigApplyOutcome"/>。</para>
     /// </summary>
     public async Task<ConfigApplyOutcome> ApplyAsync(ConfigOption selected, CancellationToken cancellationToken = default)
@@ -107,7 +112,10 @@ public sealed class ConfigApplyService
             try
             {
                 Directory.CreateDirectory(_cacheRoot);
-                await _api.DownloadConfigPackageAsync(selected.PackageId, sharedIniPath, cancellationToken)
+
+                // C21：把 option **整份**交给下载层（而不是只给 id 让它自己再去查一次状态）。
+                // 校验源仍是这个 option 里服务器声明的 sha256，只是不再多一次 HTTP 往返。
+                await _api.DownloadConfigPackageAsync(selected, sharedIniPath, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (ConfigPackageChecksumException ex)

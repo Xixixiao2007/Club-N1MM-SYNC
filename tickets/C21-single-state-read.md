@@ -43,3 +43,39 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
 - 若实测发现"去掉那次读取"无法在不破坏 fail-closed 的前提下成立 —— **停工上报**，
   不要为了凑 AC1 的数字放宽校验。
 - 这条 AC1 的计数断言请用**真 Kestrel**（`LoopbackHttpServer`），不要 mock HTTP —— 计数必须来自真实请求。
+
+### 实施口径（2026-12-01 实施追加，AC3 要求的显式语义变更记录）
+
+**入口形状**：`ApiClient.DownloadConfigPackageAsync(ConfigOption option, string destinationPath, CancellationToken ct)`
+（原 `(Guid packageId, …)`）。入参是**完整的 `ConfigOption`**（id / 版本 / 名字 / 声明 sha256 一起下来），
+出处必须是调用方本周期刚读到的那次 `/api/state` 快照 —— 生产路径上就是 `ConfigDataSteps` 懒取那次
+`configs[]` 里的那个条目。传结构体而非裸 sha 的作用是：**下载目标与校验源出自同一个对象**，
+不会出现"下 A 却按 B 的 sha 校验"这种两个来源拼起来的组合。
+**但"这个对象确实出自本周期快照"是调用契约，类型系统不保证**（`ConfigOption` 是公开 record，谁都能构造任意组合）；
+生产路径上它由唯一调用方 `ConfigDataSteps.ApplyConfigAsync` 保证 —— 将来若多一个调用方，这条契约要重新审。
+
+**C11 那条被替掉的取舍（这是本票唯一的语义变更）**：C11 的 `ApiClient` 会**自己**回查一次 `/api/state`，
+原因是"校验源只能是服务器当前状态"。C21 之后，**那次回查不再发生**：
+- 校验源仍是"服务器声明的 sha256"（`configs[].sha256`），只是取自**快照**而非**重复往返**；
+- 代价（**缓存未命中**时）：若快照比服务器当前状态旧（读完之后服务器换了包），校验会**失败**
+  （`ConfigPackageChecksumException` → `FailedChecksum`），而不是"悄悄用新 sha 装上"——**这是 fail-closed，不是放宽**；
+- **缓存命中**时不下载、因此也不会校验失败：按快照声明的那版内容生效（内容寻址缓存里就是那一版的字节），
+  下一周期重新读到服务器当前状态后自然追平 —— 生效的不是"没校验过的字节"，而是"上次已校验过的那一版"；
+- "配置包已下架"的判定从 `ApiClient` 上移到 `ConfigDataSteps`（调用前 → `NotOffered`，比原来更靠前），
+  结论不变：不下载、不落盘、不改选别的配置；服务器真没这个包时仍由 HTTP 404 → `ApiException` 兜住。
+
+**AC1 的计数口径（写清，不在数字上含糊）**：`一次完整更新周期（配置缓存未命中 + 数据落地）` 在本票里指
+**配置 + 数据两步**（与 C14 `AC1_the_state_is_read_once_for_both_steps` 同口径）。含**真安装步**的整周期从
+**3 → 2**：安装步自己那一次读取没动（`src/Client/Installer/**` 不在本票触摸集内，且它是冻结/程序包判定的
+唯一出处）。本票交付的是"下载层不再重复读"。
+
+**被改动的既有用例（5 处，逐条见 `.scratch/evidence/C21.md` §4）**：
+1. `ConfigApplyTests.AC1_…`：入口换签名 + **改名**（`…_verifies_against_state_configs_sha256` →
+   `…_verifies_against_the_given_snapshot_sha256`）；断言 `Requests.Count 2 → 1`、`[0]` 由 `/api/state` 变 `/download`、
+   新增"0 次 `/api/state`"。
+2. `ConfigApplyTests.AC2_apply_maps_http_failure_to_failed_download`：**只追加**"请求目标集合逐字相等"（更严）。
+3. `ConfigApplyTests.AC3_checksum_mismatch_…`：`Requests.Count 2 → 1`（仍是精确值）。
+4. `ConfigApplyTests.AC5_second_apply_with_same_sha256_sends_no_http`：`>= 2 → == 1`（从"至少"变"恰好"）。
+5. `ConfigApplyTests.AC6_checksum_failure_leaves_no_partial_file`：**只换入口签名**，断言未变。
+
+方向：3 处变成更精确/更强，1 处只换签名，**没有一处从"精确"退成"宽松"**。

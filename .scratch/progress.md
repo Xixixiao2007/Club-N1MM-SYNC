@@ -21,12 +21,12 @@
 
 **遗留问题修复批**：`C17 → C18 → C19 → C20 → C21`，**末点 C21**。批内**不逐票推送**，批末一次推 + 核一次 CI。
 
-- 当前位置：**C20 已收口 → C21 待开工**（C17 / C18 / C19 / C20 分别由 BATCH-1 第 1 / 2 / 3 / 4 票会话收口）；C21 未开工
-- 推送检查点：最后一次推送 = `f86fe02`（v0.2.0）；`f86fe02` 之后的本地提交**全部待推**
+- 当前位置：**C21 已收口 = 批的五票全部收口，批末闸门待 human 确认**（C17 / C18 / C19 / C20 / C21 分别由 BATCH-1 第 1 / 2 / 3 / 4 / 5 票会话收口）
+- 推送检查点：最后一次推送 = `f86fe02`（v0.2.0）；`f86fe02` 之后的本地提交**全部待推**（8 个：3 个 docs + C17–C21 各 1 个）
 - **每票收口的定义**：三条命令全绿（强制 `-t:Rebuild`）+ `/code-review` 干净 + 本地 commit
   + 更新 `batch-state.md` 进度行（**命令 + 退出码 + 证据路径**三要素）+ 更新本文件
-- **本批任一会话读到这里就该知道**：C17 完成后 → 自动交接 C18（fresh + `skill=implement` + 定向节）；
-  依次类推；**C21 收口 = 批末 → 停，做汇总闸门等 human 确认推送**，不得自行 push
+- **本批任一会话读到这里就该知道**：C17–C20 完成后各自自动交接下一票（fresh + `skill=implement` + 定向节）；
+  **C21 收口 = 批末 → 已停，正在做汇总闸门等 human 确认推送**，不得自行 push
 
 ## C17 已收口（BATCH-1 第 1 票，空数据包 → `RefusedEmptyPackage`）
 
@@ -121,20 +121,60 @@
   补强用例之后**才拦住的 —— 与 C19 那条 must-fix 同源，说明"变异检验"必须对**新用例**也跑一遍。
 - **没做**：C21（`single-state-read`，批的**末点**）留给下一会话；本批**仍未 push**（批末一次推 + 核 CI）。
 
+## C21 已收口（BATCH-1 第 5 票 **= 批末**，一周期不再读三次 `/api/state`）
+
+- **病**：一次更新周期读 **3 次** `GET /api/state` —— 安装步 1 + 配置/数据两步共用 1（C14）+ 配置包下载
+  **内部又 1**（C11 的设计：期望 sha 只能来自"服务器当前状态"）。弱网下是三次超时风险。
+- **解法（票面口径，不是退回"用调用方手里的 sha"）**：把"读 state"的责任上移给**已经读过 state 的调用方** ——
+  `ApiClient.DownloadConfigPackageAsync` 的入参由 `Guid packageId` 改成 **`ConfigOption option`**（id + 名字 +
+  声明 sha256 整份下来 = 同一快照里那个条目），**删除内部那次 `GetStateAsync`**；`ConfigApplyService` 把
+  `selected` 原样递下去（签名不变）。校验源仍是"服务器声明的 sha256"，只是不再多一次 HTTP 往返。
+- **改 2 个源文件 + 3 个测试文件**：`ApiClient.cs`（入口 + 文档）、`ConfigApplyService.cs`（转发 + 调用契约文档）；
+  `ConfigApplyTests.cs`（5 处）、`UpdateCycleWiringTests.cs`（+2 条）、**新增** `SingleStateReadTests.cs`（3 条）。
+  `CopyResponseBodyAsync`（C20 的正文相位）**一字未动** —— 不许把 C20 的抽取拆回两份。
+- **既有断言改 5 处，方向全部更严或仅换签名**（逐条点名在证据 §4）：`== 2 → == 1`、`>= 2 → == 1`、
+  新增"请求目标集合逐字相等"、AC1 用例改名（`…state_configs…` → `…given_snapshot…`）。
+  **没有一条从精确退成宽松。**
+- **证据**：`.scratch/evidence/C21.md`；计划 `.scratch/plans/C21.md`；收口命令与退出码：
+  `dotnet build … -t:Rebuild` → 0（0 错 0 警）、`Server.Tests.dll` → 0（**85/0**，一分不差）、
+  `Client.Tests.dll` → 0（**316/0**，基线 311 → **+5**）；原始输出 `C21-closure3-*.log`
+  （`closure`/`closure2` 是前两轮同数复跑：85/0、316/0 —— 三个相同数字）。
+- **红相与变异检验**：改前先写 AC1/AC4 用例 → **311 过 2 败**（`Actual:<2>`，日志直接打出
+  `实得请求：/api/state, /api/state, …`）；**M1**（插回一次多余 state 读取）→ **9 条红**；
+  **M2**（校验源换回"重新查一次状态"）→ **8 条红**，钉子用例的失败原话是
+  `No exception thrown. ConfigPackageChecksumException exception was expected`（= 旧快照该失败却静默通过）。
+  两次变异均已回退。
+- **独立 code-review（fresh eyes）**：`ready after fixes`，**0 must-fix**、2 should-fix、3 note。
+  两条 should-fix 都不在代码里：①AC1 的口径收窄**必须由 human 拍板**；②证据文件当时还不存在、票面清单漏了 2 项 ——
+  **均已补**（本文件 + `.scratch/evidence/C21.md` + `tickets/README.md` 的 C17–C21 状态一并改成真实状态）。
+  三条 note 全是我**文档写过了头**（"本层仍拒 `configs[]` 不在的包" / "调用方无法只换 sha" / "快照旧必失败"），
+  已按真实边界改写 —— 与 C19/C20 同一类病：**守卫/陈述写在假前提上**。
+- **须 human 拍板的一条账（批末闸门要问）**：AC1 字面写"完整周期 = 1"，实测**配置+数据两步 = 1**，
+  含真安装步的整周期 **3 → 2**（安装步那次读取在 `src/Client/Installer/**`，**不在本票触摸集内**，
+  且它是冻结/程序包判定的唯一出处）。**在票面自己的触摸集内，"2"就是下界**。若 human 要求必须含安装步，
+  正解是**开新票**（把 state 快照喂给安装步），不是在本票硬凑数字。
+- **没做**：不碰 `Installer/**`、`Storage/AtomicReplace.cs`、C19 去重块、`Data/**`、`Shared/**`、`Server/**`；
+  不改任何结局词表与 `--check` 行；不加包。**本批仍未 push**（等批末汇总确认后一次推）。
+
 ## 明天开工第一件事（下一会话照此执行）
 
+0. **先处理批末闸门（本批唯一未完成动作）**：BATCH-1 五票已全部收口，**等 human 确认 `.scratch/batch-state.md`
+   的批末汇总**，然后**一次推送** `f86fe02..HEAD`（8 个提交：3 个 docs + C17/C18/C19/C20/C21）并核远程 CI 绿。
+   还有一条**要 human 拍板的账**：C21 的 AC1 口径收窄（配置+数据两步 = 1；含真安装步整周期 3 → 2）——
+   若 human 要求"完整周期必须 = 1"，正解是**开新票**（把 state 快照喂给安装步），不是改 C21。
 1. **开新会话**，先读本文件 + `CONTEXT.md` + **`AGENTS.md`**（权威环境约定）+ `tickets/README.md`，再核对 `git log --oneline -3` 与工作区是否干净。
-   正确快照：`git status` **为空**；`git log` 顶部是 `f86fe02`（v0.2.0 发布提交）。
+   正确快照：`git status` **为空**；`git log` 顶部是 C21 的收口提交（批末推送后会变成 `f86fe02..HEAD` 已推、本地 = 远程）。
 2. **下一步候选**（都要 human 指派）：**C15（主窗配置下拉 + 状态呈现，D22 留给它）**；
-   另有 `.scratch/issues/I4-c14-followups.md` 的 TICKET-1/TICKET-2（TICKET-1 需 human 拍板日志行格式）
+   另有 `.scratch/issues/I4-c14-followups.md` 的 TICKET-1（需 human 拍板日志行格式）与**可能的 TICKET-3**
+   （= C21 的 AC1 口径缺口：让安装步也共用 state 快照 —— 只有 human 要求时开票）；
    与 `.scratch/issues/I2-c12-followups.md` 的 D1–D6（**D1 需 human 拍板**：空数据包清单该算成功还是失败）。
 3. **派活前先跑票面体检**：`powershell -File dsh\tools\check-ticket.ps1 -Ticket tickets\<票>.md`（要新建的路径用 `-ExpectNew` —— **传单个通配符**，这个 bash 包装层传逗号数组不可靠）。
 4. **正式票**：T0–T15 + C1 + C8 + C9 + C11 + C12 + C13 + C14 + C16 全部收口。
 5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch <票>.md -MaxMinutes 45`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
 
-**更新时间**：2026-12-01（v0.2.0 已发布、CI 绿、远程与本地一致）
+**更新时间**：2026-12-01（BATCH-1 五票全部收口；**批末闸门待 human 确认后一次推送**）
 
-**阶段**：v0.2 完成 / v0.3 未开　**HEAD**：本批本地提交（C17/C18/C19/C20 已收口，**均未推送**）；**最后一次推送** = `f86fe02`
+**阶段**：v0.2 完成 / v0.3 未开　**HEAD**：本批本地提交（C17/C18/C19/C20/C21 全部收口，**均未推送**）；**最后一次推送** = `f86fe02`
 
 ## v0.1.0 已发布（C10）—— 源码 + GitHub Release
 
@@ -162,7 +202,7 @@
 5. **数据包/配置包的 UI 与 `--check` 接线**（C11 与 C12 都只交付了"可被调用的能力"，两个服务目前生产端零调用方 —— 与 C11 之前合成器的病同形）
 6. `.scratch/issues/I2-c12-followups.md` 的 D1–D6（C12 审查债务；D1 需 human 拍板）
 
-## 已完成（22 项，服务端 85 + 客户端 288 = 373 条测试全绿）
+## 已完成（27 项，服务端 85 + 客户端 316 = 401 条测试全绿）
 
 | 票 | 内容 | 提交 | 服务端 | 客户端 |
 |---|---|---|---|---|
@@ -188,6 +228,11 @@
 | **C12** | **客户端消费数据包（cty / MASTER.SCP 落地）** | **`8c1d589`** | **85** | **245** |
 | **C13** | **共享层导出（剥离个人项与凭据）** | **见 git log（未 push）** | **85** | **271** |
 | **C14** | **更新周期接线（配置/数据落地真正被调用）** | **见 git log（未 push）** | **85** | **288** |
+| **C17** | **空数据包 → `RefusedEmptyPackage`（D23）** | **`fe92b93`（未 push）** | **85** | **291** |
+| **C18** | **`update-check.log` 同行追加两步（D24）** | **`80db612`（未 push）** | **85** | **294** |
+| **C19** | **数据落地三条债务（D2/D4/D5）** | **`cf0b64e`（未 push）** | **85** | **299** |
+| **C20** | **抽公共原子替换（D3）+ 取消异常（D6）** | **`0b8de7e`（未 push）** | **85** | **311** |
+| **C21** | **一周期不再读三次 `/api/state`（批末点）** | **本批末票（未 push）** | **85** | **316** |
 | R1 | 数据源调研 | — | — | — |
 | 决策 | T5 两轮前置调查 + 三个产品决策定稿；四条后续决策 | `7c8d89f` `516e157` `523e6ce` `7024d5d` | — | — |
 

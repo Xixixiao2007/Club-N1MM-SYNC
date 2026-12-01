@@ -169,6 +169,47 @@ public sealed class UpdateCycleWiringTests
             string.Join(", ", server.Requests.Select(request => request.Target)) + "）");
     }
 
+    /// <summary>
+    /// C21 AC1 —— **配置缓存未命中**时，一个周期（配置真的下载 + 数据真的落地）只读 **1 次** `/api/state`。
+    ///
+    /// <para>这条是 C14 <see cref="AC1_the_state_is_read_once_for_both_steps"/> 的**加强版**：那条靠"配置已下架"
+    /// 绕开了 C11 下载层内部的那次状态读取，于是"配置缓存未命中"这条真实路径没被覆盖。
+    /// C21 之后下载层不再自己读状态，所以这里可以让配置**真的下载**（`FromCache == false`）而计数仍是 1。</para>
+    ///
+    /// <para>口径：与 C14 的同类用例一致 —— 「一个周期」= 配置 + 数据两步（安装步由用例给定）。
+    /// 含真安装步的整周期另有它自己那一次读取（不在本票触摸集内，见 C21 证据 §明确没做的事）。</para>
+    /// </summary>
+    [TestMethod]
+    public async Task AC1_a_cycle_with_a_config_cache_miss_reads_state_once()
+    {
+        using var harness = new Harness();
+        using var server = ServerFor(new ServerModel { Config = ConfigRef(), Data = DataRef() });
+        harness.Enroll(server.BaseAddress, ConfigPackageId);
+
+        using var cycle = CycleFor(harness, server, _ => Task.FromResult(
+            Install(ProgramInstallStatus.Skipped, ProgramInstallReason.AlreadyAtRecommended)));
+
+        var outcome = await cycle.RunOnceAsync();
+
+        // 前提先钉住：这条用例**确实**走了下载路径（否则它测的是另一条路）
+        Assert.AreEqual("Applied", outcome.Config!.Status, outcome.Config.Describe());
+        Assert.IsNotNull(outcome.Config.Apply, "配置步真的跑了");
+        Assert.IsFalse(outcome.Config.Apply!.FromCache, "本用例必须是缓存**未命中**（真的下载一次配置包）");
+        Assert.AreEqual("Applied", outcome.Data!.Status, outcome.Data.Describe());
+
+        Assert.AreEqual(
+            1,
+            CountStateRequests(server),
+            "配置下载 + 数据落地必须共用同一次 /api/state（下载层不许再自己读一次）。实得请求：" +
+            string.Join(", ", server.Requests.Select(request => request.Target)));
+
+        // 配置包确实只下一次（不是"少读一次状态、多下一次包"换来的）
+        Assert.AreEqual(
+            1,
+            server.Requests.Count(request => request.Target.EndsWith("/download", StringComparison.Ordinal)),
+            "配置包应恰好下载一次");
+    }
+
     // ---------------------------------------------------------------- AC2 / D21
 
     [TestMethod]
@@ -412,6 +453,47 @@ public sealed class UpdateCycleWiringTests
         Assert.IsFalse(StepFor(DataPackageApplyStatus.RefusedEmptyPackage).IsApplied, "步骤层同样不是『已应用』");
     }
 
+    /// <summary>
+    /// C21 AC4 —— **配置缓存命中**时同样不额外读 state（每周期仍是 1 次），且不重下配置包。
+    ///
+    /// <para>构造：同一个 <see cref="Harness"/>（同一个缓存目录）跑**两个**周期。`CycleFor` 的会话工厂
+    /// 每周期给一条新 <see cref="ApiClient"/> + 新 <see cref="ConfigDataSteps"/>，所以 C14 的懒取缓存
+    /// **不跨周期** —— 第二周期的一次读取必须是它自己那次，不能靠"上一周期的缓存还在"。这正是 AC4 要钉的。</para>
+    /// </summary>
+    [TestMethod]
+    public async Task AC4_a_cycle_with_a_config_cache_hit_reads_state_once_and_downloads_nothing()
+    {
+        using var harness = new Harness();
+        using var server = ServerFor(new ServerModel { Config = ConfigRef(), Data = DataRef() });
+        harness.Enroll(server.BaseAddress, ConfigPackageId);
+
+        using var cycle = CycleFor(harness, server, _ => Task.FromResult(
+            Install(ProgramInstallStatus.Skipped, ProgramInstallReason.AlreadyAtRecommended)));
+
+        // 第一周期把配置缓存喂热
+        var first = await cycle.RunOnceAsync();
+        Assert.AreEqual("Applied", first.Config!.Status, first.Config.Describe());
+        Assert.IsFalse(first.Config.Apply!.FromCache, "第一周期必须是缓存未命中（否则本用例的前提不成立）");
+        Assert.AreEqual(1, CountStateRequests(server), "第一周期（缓存未命中）也只能读一次");
+
+        var requestsBeforeSecond = server.Requests.Count;
+
+        // 第二周期：同一份磁盘缓存 → 命中，不发 /download
+        var second = await cycle.RunOnceAsync();
+
+        Assert.AreEqual("Applied", second.Config!.Status, second.Config.Describe());
+        Assert.IsTrue(second.Config.Apply!.FromCache, "第二周期必须走缓存（AC4 的前提）");
+        Assert.AreEqual(
+            1,
+            CountStateRequests(server, requestsBeforeSecond),
+            "缓存命中时也不得额外读 state（AC4）。第二周期的请求：" +
+            string.Join(", ", server.Requests.Skip(requestsBeforeSecond).Select(request => request.Target)));
+        Assert.AreEqual(
+            0,
+            server.Requests.Skip(requestsBeforeSecond).Count(request => request.Target.EndsWith("/download", StringComparison.Ordinal)),
+            "缓存命中不许再下配置包");
+    }
+
     // ---------------------------------------------------------------- AC5
 
     [TestMethod]
@@ -574,6 +656,10 @@ public sealed class UpdateCycleWiringTests
     private static string StatusName(DataPackageApplyStatus status) => StepFor(status).Status;
 
     private static string Sha(string text) => TestPackages.Sha256(Encoding.UTF8.GetBytes(text));
+
+    /// <summary>本服务器收到过多少次 <c>/api/state</c>（C21 的计数判据）。</summary>
+    private static int CountStateRequests(LoopbackHttpServer server, int from = 0)
+        => server.Requests.Skip(from).Count(request => request.Target == "/api/state");
 
     private static ProgramInstallOutcome Install(
         ProgramInstallStatus status,

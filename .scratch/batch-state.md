@@ -19,7 +19,20 @@
 ## 推送检查点
 
 - **最后一次推送**：`f86fe02`（v0.2.0 发布，CI run 46599747406 success）
-- **本批未推送提交**：从 `f86fe02` 之后的全部本地提交（含票、决策、文档）——**批末一次性推**
+- **本批未推送提交（8 个，全部本地）**：`00f4a24` docs(progress) / `a608724` docs(tickets) / `e695dc9` docs(batch) /
+  `fe92b93` C17 / `80db612` C18 / `cf0b64e` C19 / `0b8de7e` C20 / **C21 收口提交（本票，见 `git log -1`）**
+- **批末动作（未执行，等 human）**：一次推送 `f86fe02..HEAD` → 核远程 CI 绿
+
+## 批末状态（2026-12-01，C21 收口后）
+
+- **五票全部收口**：C17 / C18 / C19 / C20 / C21（各自本地 commit，均未 push）。**批还没结束** —— 还差一次推送 + CI 绿。
+- **待 human 拍板的一条账**：C21 的 AC1 字面写"完整更新周期 `/api/state` = 1"，实测**配置 + 数据两步 = 1**，
+  含**真安装步**的整周期 **3 → 2**（安装步那次读取在 `src/Client/Installer/**`，**不在 C21 触摸集内**，
+  且它是冻结/程序包判定的唯一出处；在票面自己的触摸集内，"2"就是下界）。
+  **选项**：(a) 接受这个收窄（推荐 —— 病根是那次重复往返，已消除）；(b) 要求"必须含安装步 = 1" → **开新票**
+  （把 state 快照喂给安装步），不在 C21 硬凑。
+- **AC 检查**：五票的 AC 逐条对照见 `.scratch/evidence/C17.md` … `C21.md`。
+- **CI 预算**：批末一次推送（8 个提交），只跑一轮 CI；`docs` 提交与代码同批推，不单独触发。
 
 ## 进度
 
@@ -29,7 +42,7 @@
 | C18 | **已收口**（本地 commit，未 push） | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` → **0**（0 错 0 警）；`dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll` → **0**（85/0）；`dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll` → **0**（**294/0**，基线 291 → +3）；证据 `.scratch/evidence/C18.md`，原始输出 `.scratch/evidence/C18-closure2-*.log` |
 | C19 | **已收口**（本地 commit，未 push） | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` → **0**（0 错 0 警）；`dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll` → **0**（85/0）；`dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll` → **0**（**299/0**，基线 294 → +5）；证据 `.scratch/evidence/C19.md`，原始输出 `.scratch/evidence/C19-closure2-*.log` |
 | C20 | **已收口**（本地 commit，未 push） | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` → **0**（0 错 0 警）；`dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll` → **0**（**85/0**，一分不差）；`dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll` → **0**（**311/0**，基线 299 → +12）；证据 `.scratch/evidence/C20.md`，原始输出 `.scratch/evidence/C20-closure3-*.log`（`closure2-*` 同数复跑） |
-| C21 | 未开工 | — |
+| C21 | **已收口（本地 commit，未 push）= 批末点** | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` → **0**（0 错 0 警）；`dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll` → **0**（**85/0**，一分不差）；`dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll` → **0**（**316/0**，基线 311 → +5）；证据 `.scratch/evidence/C21.md`，原始输出 `.scratch/evidence/C21-closure3-*.log`（`closure`/`closure2` 同数复跑） |
 
 > 每行收口时必须写全三要素：**证明命令 + 退出码 + 证据路径**（测试输出本身就是证据）。
 > 缺任一要素 = 该票 **BLOCKED**，不算完成。

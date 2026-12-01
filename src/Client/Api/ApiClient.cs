@@ -123,25 +123,39 @@ public sealed class ApiClient : IDisposable
     public const string ConfigDownloadPathFormat = "api/packages/{0}/download";
 
     /// <summary>
-    /// 下载一个<b>配置包</b>到 <paramref name="destinationPath"/>，并按 <c>/api/state</c> 里
-    /// <c>configs[].sha256</c> 校验（C11 AC1）。
+    /// 下载一个<b>配置包</b>到 <paramref name="destinationPath"/>，并按 <paramref name="option"/> 声明的
+    /// <c>sha256</c> 校验（C11 AC1 / C21）。
     ///
-    /// <para><b>为什么期望值来自 <c>/api/state</c> 而不是调用方参数</b>：票面给的签名只有
-    /// <c>(packageId, destinationPath, ct)</c>，而 AC1 明写"下载完成后按 <c>/state.configs[].sha256</c> 校验" ——
-    /// 于是校验源只能是服务器当前状态，而不是一个可能过期的本地副本。
-    /// 副作用是"配置包已不在服务器配置列表里"也会被自然挡在门外（fail-closed）。</para>
+    /// <para><b>为什么期望值来自调用方递下来的 option，而不是本方法自己再拉一次 <c>/api/state</c></b>：
+    /// C11 的原设计是"校验源只能是服务器当前状态"，代价是每个配置包下载都多一次状态往返 ——
+    /// 配置缓存未命中时一个更新周期因此读 3 次状态（C21 票面的病）。C21 的解法<b>不是</b>退回
+    /// "用调用方手里的 sha"（那正是 C11 特意否掉的过期快照），而是把"读 state"的责任上移到
+    /// <b>已经读过 state 的调用方</b>：<c>ConfigDataSteps</c> 本周期只读一次 <c>/api/state</c> 并缓存，
+    /// 于是这里收到的是<b>同一个对象里的</b> id 与声明 sha —— 不会出现"下 A 却按 B 的 sha 校验"这种
+    /// 两个来源拼起来的组合。<b>"这个 option 确实出自本周期那次快照"是调用契约，类型系统不代劳</b>
+    /// （<see cref="ConfigOption"/> 是公开 record，谁都能构造任意组合）；生产路径上它由唯一调用方
+    /// <c>ConfigDataSteps.ApplyConfigAsync</c> 保证。校验源仍是"服务器声明的 sha256"，只是不再重复往返。</para>
+    ///
+    /// <para><b>本层的 fail-closed（三条，全部先于落盘）</b>：① 声明值形状非法 → <see cref="ApiException"/>、零 HTTP；
+    /// ② 字节与声明不符 → <see cref="ConfigPackageChecksumException"/>，临时文件被删、目标路径不出现半个文件；
+    /// ③ 服务端拒绝（未知包 404 / 已下架 / 无令牌 401）→ <see cref="ApiException"/>，同样不落盘。
+    /// <b>本层不再自行判断"这个包是否在 <c>configs[]</c> 里"</b> —— 那需要一次状态往返，正是本票要消灭的；
+    /// 该判定属于"已经读过 state 的那个调用方"（生产路径上 <c>ConfigDataSteps</c> 在调用本方法之前
+    /// 就判成 <c>NotOffered</c>）。换句话说：<b>本层保证的是"落盘的字节一定与声明 sha 相符"，
+    /// 不保证"这个包当前仍在售"</b>。</para>
     ///
     /// <para><b>不留半个文件</b>（AC6）：先写同目录 <c>&lt;dest&gt;.&lt;guid&gt;.part</c>，校验通过才
     /// <c>File.Move(overwrite:true)</c> 改名；任何失败都删掉临时文件再抛。
     /// 这里<b>不用</b> <c>File.Replace</c> —— 本机 Win32 <c>ReplaceFile</c> 被拒（AGENTS.md 硬事实 6）。</para>
     /// </summary>
     /// <exception cref="ConfigPackageChecksumException">字节与声明的 sha256 不符（文件已丢弃）。</exception>
-    /// <exception cref="ApiException">非 2xx / 网络失败 / 配置包不在 <c>configs[]</c> 里。</exception>
+    /// <exception cref="ApiException">非 2xx / 网络失败 / 声明的 sha256 形状非法。</exception>
     public async Task DownloadConfigPackageAsync(
-        Guid packageId,
+        ConfigOption option,
         string destinationPath,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(option);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
 
         var token = DeviceToken;
@@ -150,17 +164,8 @@ public sealed class ApiClient : IDisposable
             throw new InvalidOperationException("没有设备令牌，不能下载配置包（先完成 enroll，D11）");
         }
 
-        // ① 期望的 sha256 只认服务器**当前**状态（AC1），不认调用方传进来的值
-        var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
-        var option = state.Configs.FirstOrDefault(item => item.PackageId == packageId);
-        if (option is null)
-        {
-            throw new ApiException(
-                HttpStatusCode.NotFound,
-                string.Empty,
-                $"配置包 {packageId} 不在 /api/state 的 configs[] 里：拒绝下载（不做无校验的落盘）");
-        }
-
+        // ① 期望的 sha256 只认**服务器声明的那个值**（AC1）—— 调用方把它刚读到的那次 /api/state
+        //    里的 configs[] 条目整份递下来（C21），本方法不再自己回查一次状态。
         if (!Sha256Hex.IsWellFormed(option.Sha256))
         {
             throw new ApiException(
@@ -178,7 +183,7 @@ public sealed class ApiClient : IDisposable
             var uri = BuildEndpoint(string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
                 ConfigDownloadPathFormat,
-                packageId.ToString("D")));
+                option.PackageId.ToString("D")));
 
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -200,13 +205,13 @@ public sealed class ApiClient : IDisposable
                 throw new ApiException(
                     HttpStatusCode.ServiceUnavailable,
                     string.Empty,
-                    $"下载配置包 {packageId} 失败：{ex.Message}",
+                    $"下载配置包 {option.PackageId} 失败：{ex.Message}",
                     ex);
             }
 
             using (response)
             {
-                await CopyResponseBodyAsync(response, partialPath, $"下载配置包 {packageId}", cancellationToken)
+                await CopyResponseBodyAsync(response, partialPath, $"下载配置包 {option.PackageId}", cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -217,7 +222,7 @@ public sealed class ApiClient : IDisposable
                 throw new ConfigPackageChecksumException(
                     expected,
                     actual,
-                    $"配置包 {packageId} 的 sha256 校验失败：期望 {expected}，实得 {actual}；已丢弃，未交给合成器");
+                    $"配置包 {option.PackageId} 的 sha256 校验失败：期望 {expected}，实得 {actual}；已丢弃，未交给合成器");
             }
 
             File.Move(partialPath, destinationPath, overwrite: true);
