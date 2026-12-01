@@ -32,7 +32,42 @@
   **选项**：(a) 接受这个收窄（推荐 —— 病根是那次重复往返，已消除）；(b) 要求"必须含安装步 = 1" → **开新票**
   （把 state 快照喂给安装步），不在 C21 硬凑。
 - **AC 检查**：五票的 AC 逐条对照见 `.scratch/evidence/C17.md` … `C21.md`。
-- **CI 预算**：批末一次推送（8 个提交），只跑一轮 CI；`docs` 提交与代码同批推，不单独触发。
+- **CI 预算**：批末一次推送（9 个提交），只跑一轮 CI；`docs` 提交与代码同批推，不单独触发。
+  `.github/workflows/ci.yml` 已有 `paths-ignore`（第 6 行）→ 纯文本推送不触发 CI。
+
+## 批末汇总（2026-12-01，等 human 确认后才推送）
+
+### 每票三要素（命令 / 退出码 / 证据路径）
+
+| 票 | 命令 | 退出码 | 结果 | 证据 |
+|---|---|---|---|---|
+| C17 | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` | **0** | 0 错 0 警 | `.scratch/evidence/C17-closure2-build.log` |
+| C17 | `dotnet …Server.Tests.dll` | **0** | 85/0 | `.scratch/evidence/C17-closure2-server.log` |
+| C17 | `dotnet …Client.Tests.dll` | **0** | 291/0（基线 288 → +3） | `.scratch/evidence/C17-closure2-client.log`、`.scratch/evidence/C17.md` |
+| C18 | 三条同上 | **0/0/0** | 0 警 0 错 / 85-0 / 294-0（+3） | `.scratch/evidence/C18-closure2-*.log`、`C18.md` |
+| C19 | 三条同上 | **0/0/0** | 0 警 0 错 / 85-0 / 299-0（+5） | `.scratch/evidence/C19-closure2-*.log`、`C19.md` |
+| C20 | 三条同上 | **0/0/0** | 0 警 0 错 / 85-0 / 311-0（+12） | `.scratch/evidence/C20-closure3-*.log`、`C20.md` |
+| C21 | 三条同上 | **0/0/0** | 0 警 0 错 / 85-0 / **316-0**（+5） | `.scratch/evidence/C21-closure3-*.log`、`C21.md` |
+
+### issue 账（A/B/C，创建与更新）
+
+| 类 | 条目 | 处置 |
+|---|---|---|
+| A（阻断本批） | **无** | —— |
+| B（本批外、不阻断） | **I4 TICKET-3（候选）= 安装步也共用 state 快照**（C21 审查发现） | 已落 `.scratch/issues/I4-c14-followups.md`（commit `558f75e`）；**只有 human 要求"整周期必须 = 1"时才开票**，不进本批 |
+| B（本批外、不阻断） | C19 / C20 审查的 must-fix / SHOULD-FIX | **已在本票内修掉**（属"当前 diff 必须修"，不是外溢债务） |
+| C（批末验证如红 CI） | **无**（批内未推送，尚未跑 CI） | —— |
+| 更新（非新建） | `.scratch/issues/I4-c14-followups.md` | 追加 TICKET-3 节（`558f75e`） |
+
+> 本批**没有新建 issue 文件**；五票分别消化的是既有 issue 文件里的债务：
+> `I2-c12-followups.md` 的 D2/D4/D5（→C19）、D3/D6（→C20）、空包语义 D1（→C17，human 已拍 D23）、
+> `I4-c14-followups.md` 的 TICKET-1（→C18，human 已拍 D24）与 TICKET-2（→C21）。
+> **仍是 human 待决的旧账（不在本批）**：`I3` TICKET-1（导出侧无下限闸）、`I2` 的 D1 之外条目、`I4` TICKET-1 的"要不要动 T15 断言"。
+
+### 推送计划（未执行）
+
+`git push origin main`：`f86fe02..HEAD` 共 **9 个提交**（3 docs + C17/C18/C19/C20/C21 + 1 docs/issues），
+推完立即核远程 CI run 绿（红 = 批未做完，按 Bucket C 处置）。工作树当前**干净**。
 
 ## 进度
 
