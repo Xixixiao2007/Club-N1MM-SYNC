@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ClubN1MM.Client.Installer;
+using ClubN1MM.Client.Storage;
 using ClubN1MM.Shared;
 
 namespace ClubN1MM.Client.Api;
@@ -194,7 +195,7 @@ public sealed class ApiClient : IDisposable
             {
                 throw;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
                 throw new ApiException(
                     HttpStatusCode.ServiceUnavailable,
@@ -205,20 +206,8 @@ public sealed class ApiClient : IDisposable
 
             using (response)
             {
-                if (!response.IsSuccessStatusCode)
-                {
-                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    throw new ApiException(
-                        response.StatusCode,
-                        body,
-                        $"下载配置包 {packageId} 失败：服务端返回 {(int)response.StatusCode} {response.StatusCode}：{Truncate(body)}");
-                }
-
-                await using var source = await response.Content
-                    .ReadAsStreamAsync(cancellationToken)
+                await CopyResponseBodyAsync(response, partialPath, $"下载配置包 {packageId}", cancellationToken)
                     .ConfigureAwait(false);
-                await using var destination = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                await source.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
             }
 
             // ③ 校验通过才让它出现在目标路径上（AC3：坏文件绝不交给合成器）
@@ -340,7 +329,7 @@ public sealed class ApiClient : IDisposable
             {
                 throw;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
                 throw new ApiException(
                     HttpStatusCode.ServiceUnavailable,
@@ -351,20 +340,8 @@ public sealed class ApiClient : IDisposable
 
             using (response)
             {
-                if (!response.IsSuccessStatusCode)
-                {
-                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    throw new ApiException(
-                        response.StatusCode,
-                        body,
-                        $"下载数据包 {packageId} 的成员 {expected} 失败：服务端返回 {(int)response.StatusCode} {response.StatusCode}：{Truncate(body)}");
-                }
-
-                await using var source = await response.Content
-                    .ReadAsStreamAsync(cancellationToken)
+                await CopyResponseBodyAsync(response, partialPath, $"下载数据包 {packageId} 的成员 {expected}", cancellationToken)
                     .ConfigureAwait(false);
-                await using var destination = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                await source.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
             }
 
             // ③ 校验通过才让它出现在目标路径上（AC4：坏字节绝不落到落点目录）
@@ -384,6 +361,58 @@ public sealed class ApiClient : IDisposable
             // 任何失败都清掉临时文件：失败路径不留半个文件（AC6）
             TryDeleteFile(partialPath);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// **收完响应头之后**的相位：非 2xx 读错误正文、否则把正文流式写进 <paramref name="partialPath"/>。
+    ///
+    /// <para><b>C20 / D6</b>：这个相位原先**没有任何 catch** —— 而 <c>HttpClient.Timeout</c> 到点、或连接
+    /// 在正文中途断掉时，这里抛的是 <see cref="TaskCanceledException"/>（<see cref="OperationCanceledException"/>
+    /// 的子类）。它于是裸奔穿出下载方法：既违反"永不抛应用失败式异常"，也让上层（配置/数据落地）**看不见**
+    /// 这次失败、不走自己的清理路径，落点目录里留下暂存垃圾。这里用与"收响应头"相位**同一对** catch
+    /// 把它归一成 <see cref="ApiException"/>；**调用方令牌**导致的取消照旧原样上抛（关窗/退出不是下载失败）。</para>
+    /// </summary>
+    /// <param name="response">已收完响应头的响应（生命周期归调用方，本方法不释放）。</param>
+    /// <param name="partialPath">正文落地的中途文件（调用方负责清理）。</param>
+    /// <param name="bodyContext">失败消息的前缀，例如"下载配置包 {id}"。</param>
+    /// <param name="cancellationToken">调用方的令牌。</param>
+    private static async Task CopyResponseBodyAsync(
+        HttpResponseMessage response,
+        string partialPath,
+        string bodyContext,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                throw new ApiException(
+                    response.StatusCode,
+                    body,
+                    $"{bodyContext} 失败：服务端返回 {(int)response.StatusCode} {response.StatusCode}：{Truncate(body)}");
+            }
+
+            await using var source = await response.Content
+                .ReadAsStreamAsync(cancellationToken)
+                .ConfigureAwait(false);
+            await using var destination = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None);
+            await source.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 调用方主动取消（关窗/退出）不是"服务端不可用"，原样上抛让上层安静收尾
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            // 走到这里的是网络失败或 HttpClient.Timeout 触发的取消（调用方令牌没取消）
+            throw new ApiException(
+                HttpStatusCode.ServiceUnavailable,
+                string.Empty,
+                $"{bodyContext} 失败：{ex.Message}",
+                ex);
         }
     }
 
@@ -420,7 +449,11 @@ public sealed class ApiClient : IDisposable
             // 调用方主动取消（关窗/退出）不是"服务端不可用"，原样上抛让上层安静收尾
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        // 用 OperationCanceledException（TaskCanceledException 的基类）而不是收窄到子类：
+        // 这个方法被 ResponseContentRead 调用（正文读取在**它内部**完成），所以它同时罩着"正文/字符串读取"
+        // 相位 —— 只包 TaskCanceledException 会把非调用方原因的那一类取消漏在外面（C20 / D6）。
+        // 调用方令牌取消由上面那条 filter 先接住、原样上抛。
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             // 走到这里的是网络失败或 HttpClient.Timeout 触发的取消
             throw new ApiException(
@@ -476,20 +509,14 @@ public sealed class ApiClient : IDisposable
         => text.Length <= max ? text : text[..max] + "…";
 
     /// <summary>删除临时文件；不存在也算成功，失败不掩盖原始异常。</summary>
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 清理尽力而为
-        }
-    }
+    /// <summary>
+    /// 删除下载中途文件；不存在也算成功。
+    ///
+    /// <para>C20 / D3：清理实现已抽到 <see cref="AtomicReplace.TryDeleteFile"/> —— 那里会先清只读属性再删
+    /// （<c>File.Copy</c> 会让文件继承目标属性）。本类原先那份**没有**这一步，是更弱的一份拷贝；
+    /// 留着它就等于"清理助手仍有两处、其中一处还会删不掉只读残留"。</para>
+    /// </summary>
+    private static void TryDeleteFile(string path) => AtomicReplace.TryDeleteFile(path);
 }
 
 /// <summary>

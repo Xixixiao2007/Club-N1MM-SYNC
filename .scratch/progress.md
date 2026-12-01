@@ -21,7 +21,7 @@
 
 **遗留问题修复批**：`C17 → C18 → C19 → C20 → C21`，**末点 C21**。批内**不逐票推送**，批末一次推 + 核一次 CI。
 
-- 当前位置：**C19 已收口 → C20 待开工**（C17 / C18 / C19 分别由 BATCH-1 第 1 / 2 / 3 票会话收口）；C21 未开工
+- 当前位置：**C20 已收口 → C21 待开工**（C17 / C18 / C19 / C20 分别由 BATCH-1 第 1 / 2 / 3 / 4 票会话收口）；C21 未开工
 - 推送检查点：最后一次推送 = `f86fe02`（v0.2.0）；`f86fe02` 之后的本地提交**全部待推**
 - **每票收口的定义**：三条命令全绿（强制 `-t:Rebuild`）+ `/code-review` 干净 + 本地 commit
   + 更新 `batch-state.md` 进度行（**命令 + 退出码 + 证据路径**三要素）+ 更新本文件
@@ -87,6 +87,40 @@
   ②sha 判等另起了一套 → 改用仓库唯一的 `Sha256Hex.Matches`。note 一条升级为修复（去重不再静默丢弃）。
 - **没做**：C20（抽原子替换 + 取消异常）、C21；本批**仍未 push**（批末一次推 + 核 CI）。
 
+## C20 已收口（BATCH-1 第 4 票，抽公共原子替换 D3 + 取消异常不再穿出 D6）
+
+- **两条病**：①**D3** "备份 + 原子替换"在 `PhysicalDataFileSystem` / `PhysicalConfigFileSystem` 里逐字同源，
+  `.bak-<yyyyMMddHHmmss>` 命名又在数据/配置两个编排层各一份 —— 将来任何修补都得两地各改一次，
+  漏一处就是"C11 修好了、C12 还带着"；②**D6** `ApiClient` 只包装了"收响应头"那一相位的取消，
+  **正文复制 / 字符串读取**相位的 `TaskCanceledException` 裸奔穿出 → 违反"永不抛应用失败式异常"，
+  服务层看不见、不走 `CleanupStaged`，`SupportFiles` 里留下 `*.staged`。
+- **改 5 个源文件 + 2 个新增**：新增 `src/Client/Storage/AtomicReplace.cs`（**唯一**的
+  `BackupName` / `ResolveBackupPath` / `ReplaceWithBackup` / `TryDeleteFile` + `BackupCollision` 枚举）；
+  两个物理实现各自缩成一行转发；`DataPackageApplyService.BackupInfix` 变转发常量、备份名解析**挪进 try**
+  （策略 `Fail` 在这里抛 IO，放 try 外就会重演 D6 那类"穿出 ApplyAsync"）；
+  `ConfigSynthesisService.NextBackupPath` 委托（策略 `Suffix`）；`ApiClient` 抽出 `CopyResponseBodyAsync`
+  给两个下载方法共用，正文相位的取消归一成 `ApiException`，消费者取消仍原样上抛。
+- **策略差异一字未改**（故意的）：数据落地 `BackupCollision.Fail`（响亮失败、绝不覆盖/删别人的备份）、
+  配置合成 `BackupCollision.Suffix`（顺延 `-2`/`-3`）。策略是**必填参数**（无默认值），两处调用点各自显式传值。
+- **既有断言一条未动**：`git diff -U0` 对测试文件的删除行 = **0**（236 增 / 0 删），13 条新用例纯追加。
+- **证据**：`.scratch/evidence/C20.md`；收口命令与退出码：
+  `dotnet build … -t:Rebuild` → 0（0 错 0 警）、`Server.Tests.dll` → 0（**85/0**，一分不差）、
+  `Client.Tests.dll` → 0（**311/0**，基线 299 → **+12**）；原始输出 `C20-closure3-*.log`
+  （`closure2-*` 是审查第 1 轮后的同数复跑：85/0、311/0 —— 两个相同数字）。
+- **变异检验（3 条，全部命中）**：M1（数据策略改 `Suffix`）→ C12 的
+  `AC5_backup_name_collision_fails_loudly_and_keeps_the_existing_backup` 红（`Expected FailedWrite, Actual Applied`）；
+  M2（配置策略改 `Fail`）→ 3 条 T5 用例红（`FailedSynthesis` 而非 `Applied`）；
+  M3（摘掉正文相位的"调用方取消"filter）→ `AC3_caller_cancellation_still_propagates_unchanged` 红（`实得 ApiException`）。
+- **独立 code-review（fresh eyes）**：**0 条 MUST-FIX**，2 条 SHOULD-FIX + 3 条 NIT **全部修掉并复跑**。
+  最有价值的一条：`ApiClient` 里仍有**第三份** `TryDeleteFile`，而且比抽出来的那份**更弱**（不清只读属性），
+  而我的源码守卫只扫两个物理实现 —— 等于"守卫在一条假陈述上是绿的"。另一条：`SendAsync` 仍是窄 filter，
+  而它被 `ResponseContentRead` 调用（正文读取在它内部）→ 清单/状态路径仍留着 D6 同一个洞。
+  **两条都不是运行时 bug，都是"抽取没抽干净 / 守卫谎报"** —— 正是本票要治的病本身。
+- **一条方法学教训（写进证据 §9 残留风险 2）**：新增用例的第一版有三条是"看着绿、其实钉不住"
+  （断言被无关路径满足 / 分不清异常来自哪个相位 / 消息挂错断言）。其中 M3 那条是**先被审查者指出、
+  补强用例之后**才拦住的 —— 与 C19 那条 must-fix 同源，说明"变异检验"必须对**新用例**也跑一遍。
+- **没做**：C21（`single-state-read`，批的**末点**）留给下一会话；本批**仍未 push**（批末一次推 + 核 CI）。
+
 ## 明天开工第一件事（下一会话照此执行）
 
 1. **开新会话**，先读本文件 + `CONTEXT.md` + **`AGENTS.md`**（权威环境约定）+ `tickets/README.md`，再核对 `git log --oneline -3` 与工作区是否干净。
@@ -100,7 +134,7 @@
 
 **更新时间**：2026-12-01（v0.2.0 已发布、CI 绿、远程与本地一致）
 
-**阶段**：v0.2 完成 / v0.3 未开　**HEAD**：本批本地提交（C17/C18/C19 已收口，**均未推送**）；**最后一次推送** = `f86fe02`
+**阶段**：v0.2 完成 / v0.3 未开　**HEAD**：本批本地提交（C17/C18/C19/C20 已收口，**均未推送**）；**最后一次推送** = `f86fe02`
 
 ## v0.1.0 已发布（C10）—— 源码 + GitHub Release
 

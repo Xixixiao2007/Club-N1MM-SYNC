@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using ClubN1MM.Client.Installer;
+using ClubN1MM.Client.Storage;
 
 namespace ClubN1MM.Client.Config;
 
@@ -27,11 +28,6 @@ public sealed class ConfigSynthesisService
 
     /// <summary>临时文件后缀；实际名字是 <c>&lt;ini&gt;.&lt;guid&gt;.tmp</c>（同目录，保证同卷原子改名）。</summary>
     public const string TemporaryFileSuffix = ".tmp";
-
-    private const string BackupInfix = ".bak-";
-
-    /// <summary>备份名重名时最多顺延多少个（防失控循环；真实场景第一次就够）。</summary>
-    private const int MaxBackupAttempts = 1000;
 
     private readonly IN1mmProcessChecker _processChecker;
     private readonly IN1mmUserDirectoryLocator _userDirectoryLocator;
@@ -238,30 +234,14 @@ public sealed class ConfigSynthesisService
 
     /// <summary>
     /// 备份名 = <c>&lt;实际命中的本机文件名&gt;.bak-&lt;yyyyMMddHHmmss&gt;</c>；
-    /// 已存在则顺延 <c>-2</c>、<c>-3</c>…（<see cref="IConfigFileSystem.Replace"/> 要求备份路径不存在，
-    /// 物理实现对重名**响亮失败**，绝不覆盖既有备份）。
+    /// 已存在则顺延 <c>-2</c>、<c>-3</c>…（<see cref="IConfigFileSystem.Replace"/> 要的备份路径必须不存在）。
+    ///
+    /// <para>C20 / D3：命名格式与策略都挪进了 <see cref="AtomicReplace.ResolveBackupPath"/> —— 与数据落地共用
+    /// 同一处命名。**策略差异是故意的**：这里传 <see cref="BackupCollision.Suffix"/>（顺延），
+    /// 数据落地传 <see cref="BackupCollision.Fail"/>（响亮失败），本票不抹平它。</para>
     /// </summary>
     private string NextBackupPath(string iniPath, DateTime timestamp)
-    {
-        var stamp = timestamp.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-        var basePath = iniPath + BackupInfix + stamp;
-
-        if (!_fileSystem.FileExists(basePath))
-        {
-            return basePath;
-        }
-
-        for (var attempt = 2; attempt <= MaxBackupAttempts; attempt++)
-        {
-            var candidate = basePath + "-" + attempt.ToString(CultureInfo.InvariantCulture);
-            if (!_fileSystem.FileExists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        throw new IOException("备份文件重名过多，已放弃写入");
-    }
+        => AtomicReplace.ResolveBackupPath(iniPath, timestamp, BackupCollision.Suffix, _fileSystem.FileExists);
 
     private static int CountPersonalKeys(IniDocument document)
         => document.Lines.Count(line =>

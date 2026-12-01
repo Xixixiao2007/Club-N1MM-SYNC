@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using System.Globalization;
 using ClubN1MM.Client.Api;
 using ClubN1MM.Client.Config;
 using ClubN1MM.Client.Installer;
+using ClubN1MM.Client.Storage;
 using ClubN1MM.Shared;
 
 namespace ClubN1MM.Client.Data;
@@ -30,7 +30,9 @@ public sealed class DataPackageApplyService
     public const string StagedFileSuffix = ".staged";
 
     /// <summary>备份名中缀：<c>&lt;文件名&gt;.bak-&lt;yyyyMMddHHmmss&gt;</c>（AC5）。</summary>
-    public const string BackupInfix = ".bak-";
+    /// <remarks>C20 / D3：命名的**唯一**出处在 <see cref="AtomicReplace.BackupName"/>；这里是转发常量，
+    /// 只为不打断既有调用方/测试（字面量再写一遍就等于又开了一处命名）。</remarks>
+    public const string BackupInfix = AtomicReplace.BackupInfix;
 
     private readonly ApiClient _api;
     private readonly IN1mmUserDirectoryLocator _userDirectoryLocator;
@@ -238,17 +240,23 @@ public sealed class DataPackageApplyService
         }
 
         // ⑥ 阶段 B：逐个备份 + 同卷原子替换
-        var stamp = _clock().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+        var landedAt = _clock();
         var results = new List<DataFileApplyResult>(staging.Count);
         foreach (var item in staging)
         {
             // 旧文件存在才备份（首次落地没有"旧内容"可备）
-            var backupPath = _fileSystem.FileExists(item.LandingPath)
-                ? item.LandingPath + BackupInfix + stamp
-                : null;
-
+            string? backupPath = null;
             try
             {
+                // C20 / D3 + D21 口径：备份名与替换机制都来自 Storage.AtomicReplace 那一处。
+                // 解析**必须留在 try 内**：数据落地的策略是重名响亮失败（BackupCollision.Fail），
+                // 它在这里抛 IOException —— 放到 try 外就会直接穿出 ApplyAsync（正是本票 D6 那类病）。
+                if (_fileSystem.FileExists(item.LandingPath))
+                {
+                    backupPath = AtomicReplace.ResolveBackupPath(
+                        item.LandingPath, landedAt, BackupCollision.Fail, _fileSystem.FileExists);
+                }
+
                 _fileSystem.Replace(item.StagingPath, item.LandingPath, backupPath);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -1,4 +1,5 @@
 using System.Text;
+using ClubN1MM.Client.Storage;
 
 namespace ClubN1MM.Client.Config;
 
@@ -25,76 +26,17 @@ public sealed class PhysicalConfigFileSystem : IConfigFileSystem
     /// <summary>
     /// 备份 + 原子替换。**契约**：目标文件要么是替换前的完整内容，要么是替换后的完整内容，绝不出现半份。
     ///
-    /// <para><b>为什么不是 <c>File.Replace</c>（本机实测事实，证据见 `.scratch/plans/T5.md` §11）</b>：
-    /// Win32 <c>ReplaceFile</c> 在本机被拒 —— <c>System.UnauthorizedAccessException: Access to the path is denied</c>，
-    /// 工作区与 <c>%TEMP%</c> 都一样；而同一目录的 <c>MoveFileEx(MOVEFILE_REPLACE_EXISTING)</c> 正常。
-    /// 所以拆成"先备份、再原子改名两步"，语义不变：</para>
-    /// <list type="number">
-    ///   <item>把目标**完整复制**成备份（备份失败 → 立刻失败，绝不动目标文件）；</item>
-    ///   <item><c>File.Move(temp, target, overwrite: true)</c> —— 即 <c>MoveFileEx(REPLACE_EXISTING)</c>，
-    ///         同卷重命名的原子语义；</item>
-    ///   <item>替换失败 → 删掉刚做的备份（替换没成功就不留备份垃圾）后原样抛出。</item>
-    /// </list>
+    /// <para>C20 / D3：机制（备份 → <c>File.Move(overwrite: true)</c> → 失败回滚）已抽到
+    /// <see cref="AtomicReplace.ReplaceWithBackup"/>，与 <c>PhysicalDataFileSystem.Replace</c> 共用同一处。
+    /// 为什么不是 <c>File.Replace</c>（本机 <c>ReplaceFile</c> 被拒）、以及两步法的原子语义，
+    /// 见 <see cref="AtomicReplace"/> 的类注释（唯一出处）。</para>
+    ///
+    /// <para>重名**策略**不在这里：本实现属配置合成那条线，调用方用
+    /// <see cref="AtomicReplace.ResolveBackupPath"/> 显式传 <see cref="BackupCollision.Suffix"/>
+    /// （顺延 <c>-2</c>/<c>-3</c>，与数据落地的 <see cref="BackupCollision.Fail"/> 故意不同）。</para>
     /// </summary>
     public void Replace(string sourcePath, string destinationPath, string? backupPath)
-    {
-        if (backupPath is not null)
-        {
-            // 重名必须**响亮失败**：备份是"合成前原文件"的唯一副本（AC3 的安全网），
-            // 既不许隐式覆盖它，也绝不许把它删掉（并发/别的调用方都可能已经写了一份）。
-            if (File.Exists(backupPath))
-            {
-                throw new IOException($"备份路径已存在，拒绝覆盖：{backupPath}");
-            }
-
-            try
-            {
-                // 备份必须"先完整落盘"；overwrite:false —— 重名顺延由编排层负责
-                File.Copy(destinationPath, backupPath, overwrite: false);
-            }
-            catch
-            {
-                // 走到这里说明"调用前它不存在"（上面的存在性判定把既有备份挡在外面），
-                // 因此这个路径上的残留只可能是本次 copy 留下的半份 —— 清掉它是安全的。
-                TryDeleteFile(backupPath);
-                throw;
-            }
-        }
-
-        try
-        {
-            File.Move(sourcePath, destinationPath, overwrite: true);
-        }
-        catch
-        {
-            // 替换没成功：清除**本次刚做的**备份，事务回到"什么都没发生"
-            if (backupPath is not null)
-            {
-                TryDeleteFile(backupPath);
-            }
-
-            throw;
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                return;
-            }
-
-            // 备份可能继承目标的只读属性（File.Copy 会带上属性）——先清掉才删得动
-            File.SetAttributes(path, FileAttributes.Normal);
-            File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 清理尽力而为：失败也不能掩盖原始异常
-        }
-    }
+        => AtomicReplace.ReplaceWithBackup(sourcePath, destinationPath, backupPath);
 
     /// <summary>删除；不存在也算成功（清理路径要幂等）。</summary>
     public void Delete(string path)

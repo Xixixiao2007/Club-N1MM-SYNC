@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using ClubN1MM.Client.Api;
 using ClubN1MM.Client.Data;
@@ -102,6 +103,109 @@ public sealed class DataPackageApplyTests
 
         Assert.IsFalse(File.Exists(destination), "校验不过的字节绝不许出现在目标路径上");
         Assert.AreEqual(0, Directory.GetFiles(root.Root, "*.part").Length, "临时文件必须被清理");
+    }
+
+    // ---------------------------------------------------------------- AC3 / AC4（C20 / D6 取消）
+
+    [TestMethod]
+    public async Task AC3_download_wraps_body_stage_cancellation_into_api_exception()
+    {
+        // D6 的一半（契约）：取消是**正常失败**，不是崩溃 —— 但只有"调用方令牌取消"才该原样上抛。
+        // 非调用方原因的取消（HttpClient.Timeout 到点、连接中断）在**收完响应头之后**被发现时，
+        // 旧实现只包了"发请求/收响应头"那一段，正文阶段的取消裸奔穿出 → 违反
+        // "永不抛应用失败式异常"，上层也没法把它当一次正常失败来清理。
+        using var root = new ConfigTempRoot();
+        var packageId = Guid.NewGuid();
+        var destination = root.Combine("master.scp");
+        var members = TwoMembers();
+        var sha = members[0].Sha256;
+
+        using var api = new ApiClient(
+            new Uri("http://127.0.0.1:1/"), "token-c12",
+            new HttpClient(new BodyCancelHandler(packageId, ManifestJson(members), members[0].Sha256, NewMasterScp, cancelOnSha: sha)));
+
+        var ex = await Assert.ThrowsExceptionAsync<ApiException>(
+            () => api.DownloadPackageFileAsync(packageId, sha, destination));
+
+        Assert.IsTrue(ex.InnerException is OperationCanceledException,
+            $"原始取消必须留在 InnerException 里（不吞证据），实得 {ex.InnerException?.GetType().Name ?? "<null>"}");
+        Assert.IsFalse(File.Exists(destination), "取消不是「落盘成功」");
+        Assert.AreEqual(0, Directory.GetFiles(root.Root, "*.part").Length, "取消路径同样不许留中途文件");
+    }
+
+    [TestMethod]
+    public async Task AC3_caller_cancellation_still_propagates_unchanged()
+    {
+        // 反向守卫：D6 的包装**不许**把调用方主动取消（关窗/退出）也包成 ApiException ——
+        // 那会把"用户关掉了程序"变成一条"下载失败"告警（C11 起就以原样上抛为准）。
+        using var root = new ConfigTempRoot();
+        var packageId = Guid.NewGuid();
+        var destination = root.Combine("master.scp");
+        var members = TwoMembers();
+        var sha = members[0].Sha256;
+
+        using var cts = new CancellationTokenSource();
+
+        using var api = new ApiClient(
+            new Uri("http://127.0.0.1:1/"), "token-c12",
+            new HttpClient(new BodyCancelHandler(
+                packageId, ManifestJson(members), members[0].Sha256, NewMasterScp,
+                cancelOnSha: sha,
+                // 取消发生在**正文读到一半**，不是调用前：这样抛出的取消必然来自正文相位，
+                // 于是这条用例证的是正文相位那条 `when (cancellationToken.IsCancellationRequested)`
+                // （调用前就取消的话，异常可能来自收响应头相位，就分不清是哪一条 filter 生效了）。
+                beforeBodyThrow: cts.Cancel)));
+
+        Assert.IsFalse(cts.IsCancellationRequested, "前置现场：调用前令牌必须**未**取消");
+
+        Exception? caught = null;
+        try
+        {
+            await api.DownloadPackageFileAsync(packageId, sha, destination, cts.Token);
+        }
+        catch (Exception ex)
+        {
+            caught = ex;
+        }
+
+        Assert.IsTrue(cts.IsCancellationRequested, "前置现场：正文阶段真的触发过一次取消（否则这条用例测的是别的路）");
+        Assert.IsNotNull(caught, "调用方令牌已取消：必须抛出取消，不许当成功");
+        Assert.IsTrue(caught is OperationCanceledException,
+            $"调用方取消必须原样上抛，实得 {caught.GetType().Name}（D6 的包装把它吞了）");
+    }
+
+    [TestMethod]
+    public async Task AC4_service_reports_failed_download_when_body_cancel_is_not_the_callers()
+    {
+        // D6 的另一半（症状）：非调用方取消发生在**第 2 个成员**的正文阶段。
+        // 第 1 个成员已经下好、在 SupportFiles 里留了一个 *.staged。旧实现让 TaskCanceledException
+        // 直接穿出 ApplyAsync（服务层只在"我们的令牌已取消"时捕获）→ CleanupStaged 根本不执行
+        // → 目录里永远躺着一个 *.staged，而调用方看到的是一个未捕获异常。
+        using var root = new ConfigTempRoot();
+        var layout = DataLayout.Create(root, withExistingFiles: true);
+        var packageId = Guid.NewGuid();
+        var members = TwoMembers();
+        var beforeMaster = File.ReadAllBytes(layout.MasterScpPath);
+        var beforeCty = File.ReadAllBytes(layout.CtyPath);
+
+        using var api = new ApiClient(
+            new Uri("http://127.0.0.1:1/"), "token-c12",
+            new HttpClient(new BodyCancelHandler(
+                packageId, ManifestJson(members), members[0].Sha256, NewMasterScp, cancelOnSha: members[1].Sha256)));
+
+        var service = BuildService(api, layout.UserDirectory);
+
+        // 契约：**不许抛**。取消是正常失败，服务层必须看见它并把结局说清楚。
+        var outcome = await service.ApplyAsync(Package(packageId));
+
+        Assert.AreEqual(DataPackageApplyStatus.FailedDownload, outcome.Status, outcome.Message);
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length,
+            "非调用方取消也必须走 CleanupStaged：目录里不许留 *.staged / *.part（"
+            + string.Join("、", JunkFiles(layout.SupportFiles)) + "）");
+        CollectionAssert.AreEqual(beforeMaster, File.ReadAllBytes(layout.MasterScpPath), "落点文件一字未动");
+        CollectionAssert.AreEqual(beforeCty, File.ReadAllBytes(layout.CtyPath), "落点文件一字未动");
+        Assert.AreEqual(0, BackupFiles(layout.SupportFiles).Length, "还没走到替换阶段，不该有备份");
+        Assert.AreEqual(0, outcome.Files.Count, "一个文件都没落地");
     }
 
     // ---------------------------------------------------------------- AC1（C17 / D23）
@@ -733,6 +837,11 @@ public sealed class DataPackageApplyTests
             return CannedResponse.Status(404, "{\"error\":\"not found\"}");
         });
     }
+
+    /// <summary>把成员清单编成 <c>/files</c> 的 JSON（C1 的结构化形状：filename + sha256）。</summary>
+    private static string ManifestJson(IEnumerable<PackageFileInfo> members)
+        => "[" + string.Join(",", members.Select(m =>
+            $$"""{ "filename": "{{m.Filename}}", "sha256": "{{m.Sha256}}" }""")) + "]";
 }
 
 /// <summary>一套临时"用户目录 + SupportFiles"布局（全部落在 <see cref="ConfigTempRoot"/> 下）。</summary>
@@ -829,5 +938,132 @@ internal sealed class TrackingDataFileSystem : IDataFileSystem
         {
             throw new InvalidOperationException($"测试拒绝任何文件变更（{operation} {path}）");
         }
+    }
+}
+
+/// <summary>
+/// 注入用的 HTTP handler：清单与"好"成员正常回字节，指定的那个成员**正文读到一半抛取消**（C20 / D6）。
+///
+/// <para>为什么用 handler 而不是 <see cref="LoopbackHttpServer"/>：那个回环服务器只能整份发完正文，
+/// 没法在"收完响应头之后、正文还没读完"这个精确相位上中断 —— 而 D6 说的正是这个相位。
+/// handler 让"非调用方原因的取消"变成确定性输入，不靠时序、不靠睡眠。</para>
+/// </summary>
+internal sealed class BodyCancelHandler : HttpMessageHandler
+{
+    private readonly Guid _packageId;
+    private readonly string _manifest;
+    private readonly string _okSha;
+    private readonly string _okBody;
+    private readonly string _cancelOnSha;
+    private readonly Action? _beforeBodyThrow;
+
+    public BodyCancelHandler(
+        Guid packageId,
+        string manifest,
+        string okSha,
+        string okBody,
+        string cancelOnSha,
+        Action? beforeBodyThrow = null)
+    {
+        _packageId = packageId;
+        _manifest = manifest;
+        _okSha = okSha;
+        _okBody = okBody;
+        _cancelOnSha = cancelOnSha;
+        _beforeBodyThrow = beforeBodyThrow;
+    }
+
+    /// <summary>请求轨迹（目标路径），便于断言"下到第几个成员就停了"。</summary>
+    public List<string> Targets { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        var target = request.RequestUri!.AbsolutePath;
+        Targets.Add(target);
+
+        if (target == $"/api/packages/{_packageId:D}/files")
+        {
+            return Task.FromResult(Json(_manifest));
+        }
+
+        if (target == $"/api/packages/{_packageId:D}/files/{_cancelOnSha}")
+        {
+            // 响应头照常给出（200），正文流第一次 Read 就抛 —— 于是取消发生在**收完响应头之后**。
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new CancelOnReadStream(_beforeBodyThrow)),
+            });
+        }
+
+        if (target == $"/api/packages/{_packageId:D}/files/{_okSha}")
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(_okBody, Encoding.UTF8),
+            });
+        }
+
+        return Task.FromResult(Json("{\"error\":\"not found\"}", HttpStatusCode.NotFound));
+    }
+
+    private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK)
+        => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+}
+
+/// <summary>
+/// 第一次 <c>Read</c> 就抛 <see cref="TaskCanceledException"/> 的流。
+///
+/// <para>它代表 "HttpClient.Timeout 到点 / 连接中断" 这类**不是调用方令牌引起**的取消 ——
+/// <see cref="TaskCanceledException"/> 就是 <c>HttpClient</c> 在这种情况下抛出的类型
+/// （<c>OperationCanceledException</c> 的子类）。</para>
+/// </summary>
+internal sealed class CancelOnReadStream : Stream
+{
+    private readonly Action? _beforeThrow;
+
+    /// <param name="beforeThrow">
+    /// 抛之前先做什么。传 <c>cts.Cancel</c> 就能造出"**读正文时**才取消"的现场 ——
+    /// 与"调用前令牌就已取消"不同，它证明的是**正文相位**的调用方取消 filter（C20 / D6）。
+    /// </param>
+    public CancelOnReadStream(Action? beforeThrow = null) => _beforeThrow = beforeThrow;
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => throw Cancelled();
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        => Task.FromException<int>(Cancelled());
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        => ValueTask.FromException<int>(Cancelled());
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    private TaskCanceledException Cancelled()
+    {
+        _beforeThrow?.Invoke();
+        return new TaskCanceledException("模拟：正文读到一半被取消（不是调用方令牌引起的，D6）");
     }
 }
