@@ -19,6 +19,9 @@ namespace ClubN1MM.Client.Data;
 /// 全部通过了才开始备份+替换 —— 于是任何下载/校验失败都不会动到落点文件（AC4），
 /// 而暂存位与落点同目录（同卷才谈得上原子改名，AC6）。</para>
 ///
+/// <para><b>同一落点只落一次</b>（D5）：清单里出现仅大小写不同的两条时，按<b>落点路径</b>去重并保留第一条；
+/// sha 不同则整包拒绝 —— 否则两条会抢同一个备份名，变成"文件已更新、却报 FailedWrite"的假失败。</para>
+///
 /// <para>永不抛"应用失败"式异常（调用方主动取消除外）：一律返回 <see cref="DataPackageApplyOutcome"/>。</para>
 /// </summary>
 public sealed class DataPackageApplyService
@@ -133,6 +136,42 @@ public sealed class DataPackageApplyService
                 selected, directory.DirectoryPath, [], stopwatch.Elapsed);
         }
 
+        // ③.5 同一落点的重复成员（D5）：按**落点路径**大小写不敏感去重，保留清单里第一条（结局与消息可复现）。
+        //
+        // 为什么必须去重：白名单按 OrdinalIgnoreCase 接受 `MASTER.SCP`，所以清单里再来一条 `master.scp` 也合法，
+        // 两条解析到同一个 landingPath；阶段 ⑥ 又用同一个 stamp → 第二个 backupPath 与第一个相同 →
+        // File.Copy 撞名 → "文件其实已更新、却报 FailedWrite" 的确定性假失败。
+        //
+        // 两种重复的处理不同：sha 相同 = 同一份字节 → 只落一次；sha 不同 = 清单自相矛盾（不知道该以哪份为准）
+        // → 整包拒绝。拒绝点排在这里是有意的：此时连落点目录都还没建（④ 在它之后），所以是真正的"不写盘"。
+        var dedupedPlan = new List<(PackageFileInfo Entry, N1mmDataFile File)>(plan.Count);
+        var firstByTargetPath = new Dictionary<string, PackageFileInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (entry, file) in plan)
+        {
+            var targetPath = N1mmDataFileLanding.PathFor(directory.DirectoryPath, file);
+            if (!firstByTargetPath.TryGetValue(targetPath, out var first))
+            {
+                firstByTargetPath.Add(targetPath, entry);
+                dedupedPlan.Add((entry, file));
+                continue;
+            }
+
+            if (Sha256Hex.Matches(first.Sha256, entry.Sha256))
+            {
+                continue;
+            }
+
+            return Outcome(
+                DataPackageApplyStatus.FailedDownload,
+                $"数据包 {selected.Version} 的清单自相矛盾：{first.Filename} 与 {entry.Filename} 落在同一个落点"
+                + $"（{Path.GetFileName(targetPath)}）却声明了不同的 sha256；"
+                + "整包拒绝（未下载任何成员、未建目录、未改动任何文件）",
+                selected, directory.DirectoryPath, [], stopwatch.Elapsed);
+        }
+
+        var skippedByDedupe = plan.Count - dedupedPlan.Count;
+        plan = dedupedPlan;
+
         // ④ 落点目录（白名单里的文件同属 SupportFiles；"所有条目同目录"这个不变量由 AC3 用例钉住）
         var supportFiles = N1mmDataFileLanding.FolderPathFor(directory.DirectoryPath, plan[0].File);
         try
@@ -240,8 +279,11 @@ public sealed class DataPackageApplyService
         }
 
         var backups = results.Count(r => r.BackupPath is not null);
+        // 被去重跳过的条数要写进消息：否则运维看到"清单 3 条、结果 2 个文件"时没有任何线索（静默丢弃）。
         var message = $"数据包 {selected.Version} 已落地：{string.Join("、", results.Select(r => Path.GetFileName(r.LandingPath)))}"
-                      + $"（备份 {backups} 份）";
+                      + $"（备份 {backups} 份"
+                      + (skippedByDedupe == 0 ? string.Empty : $"，跳过 {skippedByDedupe} 条重复成员")
+                      + "）";
         Log(message);
         return Outcome(DataPackageApplyStatus.Applied, message, selected, directory.DirectoryPath, results, stopwatch.Elapsed);
     }

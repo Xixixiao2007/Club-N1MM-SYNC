@@ -27,7 +27,7 @@
 |---|---|---|
 | C17 | **已收口**（本地 commit，未 push） | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` → **0**（0 错 0 警）；`dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll` → **0**（85/0）；`dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll` → **0**（**291/0**，基线 288）；证据 `.scratch/evidence/C17.md`，原始输出 `.scratch/evidence/C17-closure2-*.log` |
 | C18 | **已收口**（本地 commit，未 push） | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` → **0**（0 错 0 警）；`dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll` → **0**（85/0）；`dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll` → **0**（**294/0**，基线 291 → +3）；证据 `.scratch/evidence/C18.md`，原始输出 `.scratch/evidence/C18-closure2-*.log` |
-| C19 | 未开工 | — |
+| C19 | **已收口**（本地 commit，未 push） | `dotnet build ClubN1MM.sln -m:1 -t:Rebuild` → **0**（0 错 0 警）；`dotnet tests/Server.Tests/bin/Debug/net8.0/Server.Tests.dll` → **0**（85/0）；`dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll` → **0**（**299/0**，基线 294 → +5）；证据 `.scratch/evidence/C19.md`，原始输出 `.scratch/evidence/C19-closure2-*.log` |
 | C20 | 未开工 | — |
 | C21 | 未开工 | — |
 

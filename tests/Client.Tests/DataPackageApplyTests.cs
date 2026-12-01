@@ -27,6 +27,12 @@ public sealed class DataPackageApplyTests
     /// <summary>固定时钟对应的备份名后缀（<c>.bak-yyyyMMddHHmmss</c>）。</summary>
     private const string Stamp = "20261201120000";
 
+    /// <summary>
+    /// 下载中途文件的后缀：<see cref="ApiClient"/> 先写 <c>&lt;目标&gt;.&lt;guid&gt;.part</c>、校验通过才改名
+    /// （`ApiClient.cs:174` / `:319`）。它与落点同目录，所以"不留半个文件"的断言必须看得见它（D4）。
+    /// </summary>
+    private const string PartialFileSuffix = ".part";
+
     // 全部是**构造出来的假字节**，绝不取自真实数据文件。
     private const string OldMasterScp = "OLD-MASTER-SCP\r\n";
     private const string OldCty = "OLD-CTY\r\n";
@@ -137,7 +143,7 @@ public sealed class DataPackageApplyTests
 
         Assert.AreEqual(NewMasterScp, File.ReadAllText(layout.MasterScpPath), "MASTER.SCP 必须被换成新字节");
         Assert.AreEqual(NewCty, File.ReadAllText(layout.CtyPath), "wl_cty.dat 必须被换成新字节");
-        Assert.AreEqual(0, StagedFiles(layout.SupportFiles).Length, "成功路径不得残留暂存文件");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "成功路径不得残留暂存文件");
     }
 
     [TestMethod]
@@ -179,8 +185,31 @@ public sealed class DataPackageApplyTests
         Assert.AreEqual(DataPackageApplyStatus.FailedDownload, outcome.Status, outcome.Message);
         Assert.AreEqual(OldMasterScp, File.ReadAllText(layout.MasterScpPath), "落点文件不得被改动");
         Assert.AreEqual(OldCty, File.ReadAllText(layout.CtyPath), "落点文件不得被改动");
-        Assert.AreEqual(0, StagedFiles(layout.SupportFiles).Length, "失败路径不得留下半个文件");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "失败路径不得留下半个文件");
         Assert.AreEqual(0, BackupFiles(layout.SupportFiles).Length, "失败路径不该产生备份");
+    }
+
+    [TestMethod]
+    public void AC2_junk_files_helper_covers_staged_and_part_suffixes()
+    {
+        // D4：落地过程可能留下**两**种半成品 —— 服务层自己建的暂存位 `*.staged`，以及 ApiClient 下载中途建的
+        // `*.part`（ApiClient.cs:174/319，与落点同目录）。"不留半个文件"的断言只认前者时，
+        // 若 ApiClient 那道兜底被改掉，三条用例会**全绿**而目录里多了个 `.part`。
+        // 这条用例直接钉住助手本身：它是 D4 唯一的机械抓手（生产代码里没有第二个消费者）。
+        using var root = new ConfigTempRoot();
+        var supportFiles = root.Combine("supportfiles-junk-probe");
+        Directory.CreateDirectory(supportFiles);
+        const string Guidish = "0123456789abcdef0123456789abcdef";
+        File.WriteAllText(Path.Combine(supportFiles, "master.scp." + Guidish + ".staged"), "staged-leftover");
+        File.WriteAllText(Path.Combine(supportFiles, "wl_cty.dat." + Guidish + ".part"), "partial-leftover");
+        File.WriteAllText(Path.Combine(supportFiles, "master.scp"), "landed"); // 落点本身不是垃圾
+
+        var names = JunkFiles(supportFiles).Select(Path.GetFileName).ToArray();
+
+        Assert.AreEqual(2, names.Length, "暂存位与下载中途位都必须算垃圾文件：" + string.Join("、", names));
+        CollectionAssert.Contains(names, "master.scp." + Guidish + ".staged");
+        CollectionAssert.Contains(names, "wl_cty.dat." + Guidish + ".part");
+        CollectionAssert.DoesNotContain(names, "master.scp", "真正的落点文件绝不能被当成垃圾文件");
     }
 
     // ---------------------------------------------------------------- AC3
@@ -328,6 +357,102 @@ public sealed class DataPackageApplyTests
         CollectionAssert.DoesNotContain(names, "MASTER.SCP", "不得把 master.scp 改名成 MASTER.SCP");
     }
 
+    [TestMethod]
+    public async Task AC3_duplicate_member_with_same_target_and_sha_lands_once()
+    {
+        // D5：白名单按 OrdinalIgnoreCase 接受 `MASTER.SCP`，所以清单里再来一条 `master.scp` 也合法 ——
+        // 两条解析到**同一个**落点。不去重时两条都落：同一秒、同一个 backupPath → File.Copy 撞名 →
+        // FailedWrite 的**确定性假失败**，而文件其实已被第一条更新。
+        // 口径（已拍）：sha 相同 = 同一份字节 → 保留清单里第一条，只落一次且 Applied。
+        using var root = new ConfigTempRoot();
+        var layout = DataLayout.Create(root, withExistingFiles: true);
+        var packageId = Guid.NewGuid();
+
+        using var server = PackageServer(
+            packageId, masterScpBody: NewMasterScp, ctyBody: NewCty, duplicateMasterScpWithOtherCasing: true);
+        using var api = new ApiClient(server.BaseAddress, "token-c12");
+        var service = BuildService(api, layout.UserDirectory);
+
+        var outcome = await service.ApplyAsync(Package(packageId));
+
+        Assert.AreEqual(DataPackageApplyStatus.Applied, outcome.Status, outcome.Message);
+        Assert.AreEqual(2, outcome.Files.Count, "同一落点只许落一次：结果里应是 master.scp + wl_cty.dat 两条");
+        Assert.AreEqual("MASTER.SCP", outcome.Files[0].ServerFilename, "保序：留下清单里**第一条**出现的成员");
+        StringAssert.EndsWith(outcome.Files[0].LandingPath, "master.scp", "重复成员的落点仍是同一个文件");
+        Assert.AreEqual(NewMasterScp, File.ReadAllText(layout.MasterScpPath));
+        Assert.AreEqual(NewCty, File.ReadAllText(layout.CtyPath));
+        StringAssert.Contains(outcome.Message, "跳过 1 条重复成员",
+            "被去重跳过的条数必须出现在消息里，否则运维看到\"清单 3 条、结果 2 个文件\"时没有线索：" + outcome.Message);
+        Assert.AreEqual(1, Directory.GetFiles(layout.SupportFiles, "master.scp" + DataPackageApplyService.BackupInfix + "*").Length,
+            "重复成员不许再备一份（同一秒的同名备份正是假失败的来源）");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "成功路径不得残留暂存/临时文件");
+        Assert.AreEqual(3, server.Requests.Count,
+            "清单 1 次 + 两个**不同**成员各 1 次；被去重掉的那条不许再下载");
+    }
+
+    [TestMethod]
+    public async Task AC3_duplicate_member_with_same_target_and_conflicting_sha_refuses_the_whole_package()
+    {
+        // D5 的另一半：同一落点两条、声明了**不同**的 sha256 = 清单自相矛盾（不知道该以哪份字节为准）。
+        // 口径（已拍）：整包拒绝 `FailedDownload`，且**不写盘** —— 去重排在落点目录创建之前，
+        // 所以连目录都不建、一个成员都不下载、既有文件一字未动。
+        using var root = new ConfigTempRoot();
+        var layout = DataLayout.Create(root, withExistingFiles: true);
+        var packageId = Guid.NewGuid();
+        var beforeNames = Directory.GetFiles(layout.SupportFiles).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+
+        using var server = PackageServer(
+            packageId, masterScpBody: NewMasterScp, ctyBody: NewCty,
+            duplicateMasterScpWithOtherCasing: true, duplicateMasterScpConflictsOnSha: true);
+        using var api = new ApiClient(server.BaseAddress, "token-c12");
+        // RejectMutations：服务层只要敢动一次磁盘（建目录 / 替换 / 删除），测试就**炸**（不是返回失败）。
+        // 于是"拒绝点排在落点目录创建之前"从注释变成机器证据 —— 否则把去重块挪到 ④ 之后，这条用例照样绿。
+        var files = new TrackingDataFileSystem { RejectMutations = true };
+        var service = BuildService(api, layout.UserDirectory, files);
+
+        var outcome = await service.ApplyAsync(Package(packageId));
+
+        Assert.AreEqual(DataPackageApplyStatus.FailedDownload, outcome.Status, outcome.Message);
+        Assert.AreEqual(0, files.Mutations.Count, "整包拒绝必须一次磁盘变更都没有：" + string.Join("、", files.Mutations));
+        StringAssert.Contains(outcome.Message, "MASTER.SCP", outcome.Message);
+        StringAssert.Contains(outcome.Message, "master.scp", outcome.Message);
+        Assert.AreEqual(0, outcome.Files.Count);
+        Assert.AreEqual(1, server.Requests.Count, "只许拉清单；冲突必须在下载任何成员之前被挡住");
+        Assert.AreEqual(OldMasterScp, File.ReadAllText(layout.MasterScpPath), "整包拒绝时落点文件必须逐字节不变");
+        Assert.AreEqual(OldCty, File.ReadAllText(layout.CtyPath), "另一个落点也不得被改动");
+        Assert.AreEqual(0, BackupFiles(layout.SupportFiles).Length, "拒绝时不得产生任何备份");
+        CollectionAssert.AreEqual(beforeNames, Directory.GetFiles(layout.SupportFiles).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray(),
+            "拒绝时目录里不许凭空多出任何文件（落点 / 备份 / 垃圾都不行）");
+    }
+
+    [TestMethod]
+    public async Task AC3_duplicate_member_conflict_creates_no_target_directory()
+    {
+        // 与上一条互补：那条的 SupportFiles 是**预先建好**的，它证明不了"这次没有新建"。
+        // 这里只建 UserDir、不建 SupportFiles —— 落点目录本来不存在，`!Directory.Exists` 才是判据
+        // （同 `AC2_refused_empty_package_creates_no_target_directory` 的先例：同一句注释要有对应的现场）。
+        using var root = new ConfigTempRoot();
+        var userDirectory = root.Combine("userdir-no-supportfiles");
+        Directory.CreateDirectory(userDirectory); // 有 UserDir（= 已装），但 SupportFiles 不存在
+        var supportFiles = Path.Combine(userDirectory, N1mmDataFileLanding.SupportFilesFolder);
+        var packageId = Guid.NewGuid();
+
+        using var server = PackageServer(
+            packageId, masterScpBody: NewMasterScp, ctyBody: NewCty,
+            duplicateMasterScpWithOtherCasing: true, duplicateMasterScpConflictsOnSha: true);
+        using var api = new ApiClient(server.BaseAddress, "token-c12");
+        var files = new TrackingDataFileSystem { RejectMutations = true };
+        var service = BuildService(api, userDirectory, files);
+
+        var outcome = await service.ApplyAsync(Package(packageId));
+
+        Assert.AreEqual(DataPackageApplyStatus.FailedDownload, outcome.Status, outcome.Message);
+        Assert.IsFalse(Directory.Exists(supportFiles), "清单自相矛盾时不得创建落点目录");
+        Assert.AreEqual(0, files.Mutations.Count, "拒绝时不得有任何建目录/替换/删除");
+        Assert.AreEqual(1, server.Requests.Count, "只拉清单；冲突必须挡在下载任何成员之前");
+        Assert.AreEqual(0, outcome.Files.Count);
+    }
+
     // ---------------------------------------------------------------- AC4
 
     [TestMethod]
@@ -348,7 +473,7 @@ public sealed class DataPackageApplyTests
         Assert.AreEqual(DataPackageApplyStatus.FailedChecksum, outcome.Status, outcome.Message);
         CollectionAssert.AreEqual(before, File.ReadAllBytes(layout.MasterScpPath), "校验失败时落点文件必须逐字节不变");
         Assert.AreEqual(OldCty, File.ReadAllText(layout.CtyPath), "另一个落点也不得被改动（两阶段：先全下再全替）");
-        Assert.AreEqual(0, StagedFiles(layout.SupportFiles).Length, "校验失败必须丢弃暂存文件");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "校验失败必须丢弃暂存文件");
         Assert.AreEqual(0, BackupFiles(layout.SupportFiles).Length, "校验失败不该产生备份");
     }
 
@@ -372,7 +497,7 @@ public sealed class DataPackageApplyTests
         Assert.AreEqual(OldMasterScp, File.ReadAllText(layout.MasterScpPath),
             "两阶段：第二个成员校验失败时，第一个成员必须还没被替换");
         Assert.AreEqual(OldCty, File.ReadAllText(layout.CtyPath), "落点文件必须逐字节不变");
-        Assert.AreEqual(0, StagedFiles(layout.SupportFiles).Length, "两份暂存文件都必须被清掉");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "两份暂存文件都必须被清掉");
         Assert.AreEqual(0, BackupFiles(layout.SupportFiles).Length, "校验失败不该产生任何备份");
     }
 
@@ -427,7 +552,39 @@ public sealed class DataPackageApplyTests
         Assert.AreEqual(ExistingBackupBytes, File.ReadAllText(occupied), "既有备份必须原样保留，绝不被覆盖");
         CollectionAssert.AreEqual(beforeLanding, File.ReadAllBytes(layout.MasterScpPath), "替换失败时落点文件不得被改动");
         StringAssert.Contains(outcome.Message, "备份", outcome.Message);
-        Assert.AreEqual(0, StagedFiles(layout.SupportFiles).Length, "失败路径不得残留暂存文件");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "失败路径不得残留暂存文件");
+    }
+
+    // ---------------------------------------------------------------- AC1（D2 首次落地）
+
+    [TestMethod]
+    public async Task AC1_first_landing_has_no_backup()
+    {
+        // D2：**新机器 / 用户删过数据文件** —— 落点文件根本不存在，这条分支此前没有任何用例走过。
+        // 若有人把"旧文件存在才备份"改成"总是算备份路径"，`File.Copy` 会对不存在的来源抛
+        // FileNotFoundException（CopyFileW 的 ERROR_FILE_NOT_FOUND）→ 每次首次落地都 FailedWrite，
+        // 而**其余 294 条用例全绿**：这是安全网上的洞，不是"将来再说"的风格问题。
+        using var root = new ConfigTempRoot();
+        var layout = DataLayout.Create(root, withExistingFiles: false);
+        var packageId = Guid.NewGuid();
+
+        using var server = PackageServer(packageId, masterScpBody: NewMasterScp, ctyBody: NewCty);
+        using var api = new ApiClient(server.BaseAddress, "token-c12");
+        var service = BuildService(api, layout.UserDirectory);
+
+        Assert.IsFalse(File.Exists(layout.MasterScpPath), "前置现场：落点文件必须本来不存在（否则这条用例测的是别的路）");
+
+        var outcome = await service.ApplyAsync(Package(packageId));
+
+        Assert.AreEqual(DataPackageApplyStatus.Applied, outcome.Status, outcome.Message);
+        Assert.AreEqual(2, outcome.Files.Count);
+        Assert.AreEqual(NewMasterScp, File.ReadAllText(layout.MasterScpPath), "首次落地必须写进新字节");
+        Assert.AreEqual(NewCty, File.ReadAllText(layout.CtyPath));
+        Assert.IsTrue(outcome.Files.All(f => f.BackupPath is null),
+            "没有旧内容可备 → 每条结果都必须报 BackupPath == null（不是\"备份文件恰好不存在\"）："
+            + string.Join("、", outcome.Files.Select(f => f.BackupPath ?? "<null>")));
+        Assert.AreEqual(0, BackupFiles(layout.SupportFiles).Length, "首次落地不得凭空造出 *.bak-*");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "成功路径不得残留暂存/临时文件");
     }
 
     // ---------------------------------------------------------------- AC6
@@ -451,7 +608,7 @@ public sealed class DataPackageApplyTests
 
         Assert.AreEqual(DataPackageApplyStatus.FailedWrite, outcome.Status, outcome.Message);
         CollectionAssert.AreEqual(before, File.ReadAllBytes(layout.MasterScpPath), "写失败时落点文件必须不变");
-        Assert.AreEqual(0, StagedFiles(layout.SupportFiles).Length, "写失败必须清掉两份暂存文件");
+        Assert.AreEqual(0, JunkFiles(layout.SupportFiles).Length, "写失败必须清掉两份暂存文件");
         Assert.AreEqual(0, BackupFiles(layout.SupportFiles).Length, "替换没成功就不该留备份垃圾");
         Assert.IsTrue(files.Mutations.Any(m => m.StartsWith("replace:", StringComparison.Ordinal)),
             "替换确实被调用过（否则这条用例证明不了任何事）");
@@ -495,10 +652,23 @@ public sealed class DataPackageApplyTests
 
     private static string Sha(string text) => TestPackages.Sha256(Encoding.UTF8.GetBytes(text));
 
-    private static string[] StagedFiles(string directory)
-        => Directory.Exists(directory)
-            ? Directory.GetFiles(directory, "*" + DataPackageApplyService.StagedFileSuffix)
-            : [];
+    /// <summary>
+    /// "垃圾文件" = 落地过程可能留在落点目录里的半成品，**两种**都算：
+    /// 服务层自己建的暂存位（<c>*.staged</c>）与 <see cref="ApiClient"/> 下载中途建的中途位（<c>*.part</c>，D4）。
+    /// </summary>
+    private static string[] JunkFiles(string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return [];
+        }
+
+        return
+        [
+            .. Directory.GetFiles(directory, "*" + DataPackageApplyService.StagedFileSuffix),
+            .. Directory.GetFiles(directory, "*" + PartialFileSuffix),
+        ];
+    }
 
     private static string[] BackupFiles(string directory)
         => Directory.Exists(directory)
@@ -519,7 +689,9 @@ public sealed class DataPackageApplyTests
         string? extraFilename = null,
         string? extraBody = null,
         bool tamperMasterScpSha = false,
-        bool tamperCtySha = false)
+        bool tamperCtySha = false,
+        bool duplicateMasterScpWithOtherCasing = false,
+        bool duplicateMasterScpConflictsOnSha = false)
     {
         var members = new List<(string Filename, string Sha, string Body)>
         {
@@ -530,6 +702,14 @@ public sealed class DataPackageApplyTests
         if (extraFilename is not null)
         {
             members.Add((extraFilename, Sha(extraBody ?? string.Empty), extraBody ?? string.Empty));
+        }
+
+        if (duplicateMasterScpWithOtherCasing)
+        {
+            // D5：白名单大小写不敏感 → 再登记一条仅大小写不同的 `master.scp`，落点是同一个文件。
+            // 冲突模式让它的 sha 也不同（= 清单自相矛盾的那一半）。
+            var duplicateBody = duplicateMasterScpConflictsOnSha ? masterScpBody + "; conflicting\r\n" : masterScpBody;
+            members.Add(("master.scp", Sha(duplicateBody), duplicateBody));
         }
 
         var manifest = "[" + string.Join(",", members.Select(m =>
