@@ -241,6 +241,152 @@ public sealed class ApiClient : IDisposable
         }
     }
 
+    /// <summary>数据包的成员清单地址模板（C12 AC1）。</summary>
+    public const string DataPackageFilesPathFormat = "api/packages/{0}/files";
+
+    /// <summary>数据包某个成员的字节地址模板（C12 AC1）。</summary>
+    public const string DataPackageFilePathFormat = "api/packages/{0}/files/{1}";
+
+    /// <summary>
+    /// 拉一个<b>数据包</b>的成员清单：<c>GET /api/packages/{id}/files</c>（C12 AC1）。
+    ///
+    /// <para>清单是<b>每个成员的 filename + sha256</b>（C1 把 <c>DataPackageRef.Files</c> 从
+    /// <c>"&lt;filename&gt; &lt;sha256&gt;"</c> 收敛成结构化对象）。数据包没有单一包体，
+    /// 逐个成员走 <see cref="DownloadPackageFileAsync"/>。</para>
+    /// </summary>
+    /// <exception cref="ApiException">非 2xx（未知包 404 / 无令牌 401）/ 网络失败 / JSON 不合法。</exception>
+    public async Task<IReadOnlyList<PackageFileInfo>> GetDataPackageFilesAsync(
+        Guid packageId,
+        CancellationToken cancellationToken = default)
+    {
+        var token = DeviceToken;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            throw new InvalidOperationException("没有设备令牌，不能拉数据包清单（先完成 enroll，D11）");
+        }
+
+        var uri = BuildEndpoint(string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            DataPackageFilesPathFormat,
+            packageId.ToString("D")));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var body = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        return Deserialize<PackageFileInfo[]>(body);
+    }
+
+    /// <summary>
+    /// 下载数据包里的一个成员到 <paramref name="destinationPath"/>，并按 <paramref name="sha256"/> 校验（C12 AC1）。
+    ///
+    /// <para>期望值由**调用方**给（清单里的 sha256），而不是像配置包那样回查 <c>/api/state</c>：
+    /// 数据包的每个成员各有自己的 sha，清单就是权威。</para>
+    ///
+    /// <para><b>不留半个文件</b>（AC6）：先写同目录 <c>&lt;dest&gt;.&lt;guid&gt;.part</c>，校验通过才
+    /// <c>File.Move(overwrite:true)</c> 改名；任何失败都删掉临时文件再抛。不用 <c>File.Replace</c>
+    /// —— 本机 <c>ReplaceFile</c> 被拒（AGENTS.md 硬事实 6）。</para>
+    /// </summary>
+    /// <exception cref="DataPackageChecksumException">字节与声明的 sha256 不符（文件已丢弃）。</exception>
+    /// <exception cref="ApiException">非 2xx / 网络失败 / 形状非法的 sha256。</exception>
+    public async Task DownloadPackageFileAsync(
+        Guid packageId,
+        string sha256,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+
+        var token = DeviceToken;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            throw new InvalidOperationException("没有设备令牌，不能下载数据包成员（先完成 enroll，D11）");
+        }
+
+        // ① 形状先判：sha256 会被拼进 URL 路径。含 '/' 或 '..' 就能改写请求目标（路径穿越），
+        //    而且服务端按 Ordinal 匹配小写规范形式（C1），大写同值本来就会 404 —— 先拒绝，别发出去。
+        if (!Sha256Hex.IsWellFormed(sha256))
+        {
+            throw new ApiException(
+                HttpStatusCode.OK,
+                string.Empty,
+                $"数据包成员的 sha256 不是 64 位十六进制：{sha256 ?? "<null>"}；拒绝下载");
+        }
+
+        var expected = Sha256Hex.Normalize(sha256);
+
+        // ② 临时名每次唯一：托盘常驻与用户手动可能同时触发落地，固定名会互踩出半份内容（AC6）
+        var partialPath = destinationPath + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            var uri = BuildEndpoint(string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                DataPackageFilePathFormat,
+                packageId.ToString("D"),
+                expected));
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            HttpResponseMessage response;
+            try
+            {
+                // ResponseHeadersRead：正文边收边写盘，不把整个成员读进内存
+                response = await _http
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                throw new ApiException(
+                    HttpStatusCode.ServiceUnavailable,
+                    string.Empty,
+                    $"下载数据包 {packageId} 的成员 {expected} 失败：{ex.Message}",
+                    ex);
+            }
+
+            using (response)
+            {
+                if (!response.IsSuccessStatusCode)
+                {
+                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    throw new ApiException(
+                        response.StatusCode,
+                        body,
+                        $"下载数据包 {packageId} 的成员 {expected} 失败：服务端返回 {(int)response.StatusCode} {response.StatusCode}：{Truncate(body)}");
+                }
+
+                await using var source = await response.Content
+                    .ReadAsStreamAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                await using var destination = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                await source.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
+            }
+
+            // ③ 校验通过才让它出现在目标路径上（AC4：坏字节绝不落到落点目录）
+            var actual = Sha256Hex.OfFile(partialPath);
+            if (!string.Equals(actual, expected, StringComparison.Ordinal))
+            {
+                throw new DataPackageChecksumException(
+                    expected,
+                    actual,
+                    $"数据包 {packageId} 的成员 {expected} 校验失败：期望 {expected}，实得 {actual}；已丢弃");
+            }
+
+            File.Move(partialPath, destinationPath, overwrite: true);
+        }
+        catch
+        {
+            // 任何失败都清掉临时文件：失败路径不留半个文件（AC6）
+            TryDeleteFile(partialPath);
+            throw;
+        }
+    }
+
     public void Dispose()
     {
         if (_ownsHttpClient)
@@ -363,6 +509,29 @@ public sealed class ConfigPackageChecksumException : Exception
     }
 
     /// <summary>服务器声明的 sha256（规范化小写）。</summary>
+    public string ExpectedSha256 { get; }
+
+    /// <summary>实测到的 sha256。</summary>
+    public string ActualSha256 { get; }
+}
+
+/// <summary>
+/// 下载到的数据包<b>成员</b>字节与清单里声明的 sha256 不符（C12 AC1/AC4）。
+///
+/// <para>与 <see cref="ConfigPackageChecksumException"/> 分开：配置包的期望值来自 <c>/api/state</c>，
+/// 成员的期望值来自清单；两者是不同的契约，合成一个类型会让"该去查哪里"这件事变模糊。
+/// 文件此刻<b>已被丢弃</b>，异常只负责把期望值/实测值带出来。</para>
+/// </summary>
+public sealed class DataPackageChecksumException : Exception
+{
+    public DataPackageChecksumException(string expectedSha256, string actualSha256, string message)
+        : base(message)
+    {
+        ExpectedSha256 = expectedSha256;
+        ActualSha256 = actualSha256;
+    }
+
+    /// <summary>清单里声明的 sha256（规范化小写）。</summary>
     public string ExpectedSha256 { get; }
 
     /// <summary>实测到的 sha256。</summary>

@@ -57,6 +57,16 @@ dotnet tests/Client.Tests/bin/Debug/net8.0-windows/Client.Tests.dll
   实测坑：`[System.IO.File]::Move($src,$dst,$true)` 在 PS 5.1 报 `Cannot find an overload for "Move" and the argument count: "3"`
   —— 那是**没有三参重载**，不是"操作失败"。要看 .NET 8 的真实行为，**写一条测试**（T5 的
   `AC5_real_file_system_end_to_end_replaces_and_backs_up` 就是这么把"Move 可用"变成机器证据的）。
+- **别用 PowerShell 往返改源码**：`Get-Content -Raw` + `Set-Content` 会把无 BOM 的 UTF-8 按 GBK 读坏
+  （实测：一条 Python 中文注释变乱码、并吞掉换行 → `IndentationError`）。改文件只用编辑工具，不走 PS 往返。
+- **`Select-Object -First N` 会提前终止上游管道**：同一命令里用 `Tee-Object` 写的日志会被截断
+  （实测：测试日志尾部连同"合计：通过 X，失败 Y"一起消失，总数凭空少）。抓日志先 `| Out-File <log>`，再单独读文件。
+- **仅大小写不同的 `File.Move(src, dst, overwrite:true)` 会成功，且把目录项改成 `dst` 的拼写**
+  （`MoveFileEx(REPLACE_EXISTING)`，C12 探针实测：`master.scp` → 写 `MASTER.SCP` 后目录里只剩 `MASTER.SCP`）。
+  所以"落盘名用磁盘既有拼写"必须先按大小写不敏感找到既有路径，再拿那条路径去替换 —— 否则会悄悄改用户文件名。
+- **`File.Copy(overwrite:false)` = Win32 `CopyFileW(bFailIfExists=TRUE)`**：目标存在时返回 0
+  （`ERROR_FILE_EXISTS`=80 / `ERROR_ALREADY_EXISTS`=183），既有文件原样保留。Python 的 `shutil.copyfile`
+  **不是**同一原语（会用 `open(dst,'wb')` 截断）—— 拿它当探针会得出相反的结论。
 - **N1MM 的真实 ini 文件名带空格**：`N1MM Logger.ini`（票面/SPEC 写的 `N1MMLogger.ini` 是抽象名，两者都要能处理）。
   备份名 = `<实际命中的文件名>.bak-<yyyyMMddHHmmss>`，即真机上是 `N1MM Logger.ini.bak-…`。
 
