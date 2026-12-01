@@ -10,9 +10,9 @@
 4. **正式票**：T0–T15 + C1 + C8 + C9 + C11 + C12 全部收口。
 5. 看门狗：`powershell -File dsh\tools\watch-agents.ps1 -Watch <票>.md -MaxMinutes 45`（**只看日志里 `WATCHDOG_EXIT=` 那行**）。
 
-**更新时间**：2026-12-01（C12 = v0.2 第二票，**已本地提交、未 push**）
+**更新时间**：2026-12-01（C13 = v0.2 第三票 / 共享层导出，**已本地提交、未 push**）
 
-**阶段**：v0.2 实现　**HEAD**：见 git log（顶部 = C12 提交；其下一条 `fc61c8b` = C11 收口文档）
+**阶段**：v0.2 实现　**HEAD**：见 git log（顶部 = C13 提交；其下一条 `994f8bd` = C14 立票文档）
 
 ## v0.1.0 已发布（C10）—— 源码 + GitHub Release
 
@@ -35,7 +35,7 @@
 
 1. ~~**配置包下载 + 合成接线**~~ → **已收口（C11）**。
 2. ~~**客户端消费数据包**（C7）~~ → **已收口（C12）**：`DataPackageApplyService` 把 `MASTER.SCP`/`wl_cty.dat` 落到 `UserDir\SupportFiles\`。
-3. **共享层制作链路**：导出时剥离凭据与音频键（C9 已让本机不被覆盖，导出侧仍可能带上去）—— **v0.2 唯一剩下的正式票**
+3. ~~**共享层制作链路**~~ → **已收口（C13）**：`--export-shared` 导出时按白名单剥离个人项与凭据。
 4. 界面文案（C6）与定时数据刷新（C4）
 5. **数据包/配置包的 UI 与 `--check` 接线**（C11 与 C12 都只交付了"可被调用的能力"，两个服务目前生产端零调用方 —— 与 C11 之前合成器的病同形）
 6. `.scratch/issues/I2-c12-followups.md` 的 D1–D6（C12 审查债务；D1 需 human 拍板）
@@ -63,7 +63,8 @@
 | **C8** | **音频/设备类键归个人层（模式匹配）** | **`8af4225`** | **85** | **214** |
 | **C9** | **音频键按实测键名归个人层（决策 A）** | **见 git log** | **85** | **216** |
 | **C11** | **配置包下载 + 合成接线（v0.2 第一票）** | **`25eac30`** | **85** | **229** |
-| **C12** | **客户端消费数据包（cty / MASTER.SCP 落地）** | **见 git log（未 push）** | **85** | **245** |
+| **C12** | **客户端消费数据包（cty / MASTER.SCP 落地）** | **`8c1d589`** | **85** | **245** |
+| **C13** | **共享层导出（剥离个人项与凭据）** | **见 git log（未 push）** | **85** | **271** |
 | R1 | 数据源调研 | — | — | — |
 | 决策 | T5 两轮前置调查 + 三个产品决策定稿；四条后续决策 | `7c8d89f` `516e157` `523e6ce` `7024d5d` | — | — |
 
@@ -81,7 +82,24 @@
 | C1 | 0 警 0 错 | 85/0 | 206/0 |
 | **C8** | **0 警 0 错** | **85/0** | **214/0**（红相 210/4，缺规则该红的 4 条确实红） |
 
-## C12 已收口 —— 客户端消费数据包（**v0.2 第二票，未 push**）
+## C13 已收口 —— 共享层导出（**v0.2 第三票，未 push**）
+
+T5 只保证"密码不传播、不记录"，**不保证共享层文件本身干净**。本票让"传出去的那份"天然干净。
+
+- 新增 `src/Client/Config/{SharedLayerExporter,SharedLayerExportResult,SharedLayerExportRunner}.cs`
+  + `Program.cs` 一支（排在 WinForms 之前）+ `tests/Client.Tests/SharedLayerExportTests.cs`（26 条）。
+- **剥离判据唯一**：只问 `N1mmIniWhitelist.IsPersonal || IsCredential`，**没有第二份黑名单**。
+  用例为白名单**每一条规则**造 witness（`*`→`Z`）证明"自动跟随"，不是手抄名单。
+- **逐字节保真**靠 `IniDocument` 行模型：段序/键序/注释/空行/`=` 两侧空格原样；期望文本**手写**。
+  段内键全剥离 → 段头一并删除；**本来 0 键的段原样保留**（AC5 字面读法，真机上就有这种段）。
+- **输出已存在 → 响亮拒绝**（不覆盖、不删除）；落地 = 同目录临时文件 + 原子改名。
+- 客户端 **245 → 271**（+26），服务端 85 不变；强制全量重建 0 警 0 错；两遍 271/0（两个相同数字）。
+- 真机冒烟：`--export-shared` 退出码 0，`KEPT=1 STRIPPED=78`（真机 ini 实测 43 段/79 键，算术自洽）。
+- 独立 code-review：**ready / 0 must-fix**，4 条 ticket → `.scratch/issues/I3-c13-followups.md`。
+  **TICKET-1 需 human 拍板**（导出侧没有"下限闸"：本机产物只有 1 个键，而成员侧合成会把缺的键删掉）。
+- 证据：`.scratch/evidence/C13.md`；计划 `.scratch/plans/C13.md`；原始输出 `C13-*.log`（含红相/变异体/探针）。
+
+## C12 已收口 —— 客户端消费数据包（`8c1d589`，**v0.2 第二票，未 push**）
 
 服务端从 C1 起就能按版本下发数据，但客户端**零引用** —— 本票把"数据包真正生效"的最后一段接上。
 
@@ -239,3 +257,7 @@ human 决策：「音频键按道理应该归个人」；同日确认取证不�
     （`MoveFileEx(REPLACE_EXISTING)`，本机探针实测）。要"不改用户文件名"，就先按大小写不敏感找到既有路径再替换。
 13. ★ `File.Copy(dst, overwrite:false)` 走 Win32 `CopyFileW(bFailIfExists=TRUE)`：目标存在时返回 0（ERROR_FILE_EXISTS=80），
     且**不动既有文件**。而 Python 的 `shutil.copyfile` **不是**同一原语（会截断）—— 拿它当探针会得出相反结论。
+14. ★★ **同一个 `File.Copy(..., overwrite:false)` 在两个运行时行为不同**（C13 探针实测，`.scratch/evidence/C13-probe.log`）：
+    .NET 8 返回 `false` 且保留目标；PS 5.1（.NET Framework）**抛 `IOException`**（"Cannot create a file when that file already exists"）。
+    两参 `File.Move(src, dst)` 在两个运行时都**响亮失败且不动目标**。
+    → 再次印证第 7 条：PS 探针不能给 .NET 8 背书；要看 .NET 8 真实行为，**写一条测试**。
