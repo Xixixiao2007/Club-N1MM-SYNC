@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using ClubN1MM.Client.Installer;
 using ClubN1MM.Shared;
 
 namespace ClubN1MM.Client.Api;
@@ -117,6 +118,129 @@ public sealed class ApiClient : IDisposable
         return Deserialize<CompositionState>(body);
     }
 
+    /// <summary>配置包的下载地址模板（C11 AC1）。</summary>
+    public const string ConfigDownloadPathFormat = "api/packages/{0}/download";
+
+    /// <summary>
+    /// 下载一个<b>配置包</b>到 <paramref name="destinationPath"/>，并按 <c>/api/state</c> 里
+    /// <c>configs[].sha256</c> 校验（C11 AC1）。
+    ///
+    /// <para><b>为什么期望值来自 <c>/api/state</c> 而不是调用方参数</b>：票面给的签名只有
+    /// <c>(packageId, destinationPath, ct)</c>，而 AC1 明写"下载完成后按 <c>/state.configs[].sha256</c> 校验" ——
+    /// 于是校验源只能是服务器当前状态，而不是一个可能过期的本地副本。
+    /// 副作用是"配置包已不在服务器配置列表里"也会被自然挡在门外（fail-closed）。</para>
+    ///
+    /// <para><b>不留半个文件</b>（AC6）：先写同目录 <c>&lt;dest&gt;.&lt;guid&gt;.part</c>，校验通过才
+    /// <c>File.Move(overwrite:true)</c> 改名；任何失败都删掉临时文件再抛。
+    /// 这里<b>不用</b> <c>File.Replace</c> —— 本机 Win32 <c>ReplaceFile</c> 被拒（AGENTS.md 硬事实 6）。</para>
+    /// </summary>
+    /// <exception cref="ConfigPackageChecksumException">字节与声明的 sha256 不符（文件已丢弃）。</exception>
+    /// <exception cref="ApiException">非 2xx / 网络失败 / 配置包不在 <c>configs[]</c> 里。</exception>
+    public async Task DownloadConfigPackageAsync(
+        Guid packageId,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+
+        var token = DeviceToken;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            throw new InvalidOperationException("没有设备令牌，不能下载配置包（先完成 enroll，D11）");
+        }
+
+        // ① 期望的 sha256 只认服务器**当前**状态（AC1），不认调用方传进来的值
+        var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+        var option = state.Configs.FirstOrDefault(item => item.PackageId == packageId);
+        if (option is null)
+        {
+            throw new ApiException(
+                HttpStatusCode.NotFound,
+                string.Empty,
+                $"配置包 {packageId} 不在 /api/state 的 configs[] 里：拒绝下载（不做无校验的落盘）");
+        }
+
+        if (!Sha256Hex.IsWellFormed(option.Sha256))
+        {
+            throw new ApiException(
+                HttpStatusCode.OK,
+                string.Empty,
+                $"服务器下发的配置包 sha256 不是 64 位十六进制：{option.Sha256 ?? "<null>"}；拒绝下载");
+        }
+
+        var expected = Sha256Hex.Normalize(option.Sha256);
+
+        // ② 临时名每次唯一：托盘常驻与用户手动可能同时切换配置，固定名会互踩出半份内容（AC6）
+        var partialPath = destinationPath + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            var uri = BuildEndpoint(string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                ConfigDownloadPathFormat,
+                packageId.ToString("D")));
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            HttpResponseMessage response;
+            try
+            {
+                // ResponseHeadersRead：正文边收边写盘，不把整包读进内存（AC1 的「流式」）
+                response = await _http
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                throw new ApiException(
+                    HttpStatusCode.ServiceUnavailable,
+                    string.Empty,
+                    $"下载配置包 {packageId} 失败：{ex.Message}",
+                    ex);
+            }
+
+            using (response)
+            {
+                if (!response.IsSuccessStatusCode)
+                {
+                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    throw new ApiException(
+                        response.StatusCode,
+                        body,
+                        $"下载配置包 {packageId} 失败：服务端返回 {(int)response.StatusCode} {response.StatusCode}：{Truncate(body)}");
+                }
+
+                await using var source = await response.Content
+                    .ReadAsStreamAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                await using var destination = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                await source.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
+            }
+
+            // ③ 校验通过才让它出现在目标路径上（AC3：坏文件绝不交给合成器）
+            var actual = Sha256Hex.OfFile(partialPath);
+            if (!string.Equals(actual, expected, StringComparison.Ordinal))
+            {
+                throw new ConfigPackageChecksumException(
+                    expected,
+                    actual,
+                    $"配置包 {packageId} 的 sha256 校验失败：期望 {expected}，实得 {actual}；已丢弃，未交给合成器");
+            }
+
+            File.Move(partialPath, destinationPath, overwrite: true);
+        }
+        catch
+        {
+            // 任何失败都清掉临时文件：失败路径不留半个文件（AC6）
+            TryDeleteFile(partialPath);
+            throw;
+        }
+    }
+
     public void Dispose()
     {
         if (_ownsHttpClient)
@@ -204,4 +328,43 @@ public sealed class ApiClient : IDisposable
 
     private static string Truncate(string text, int max = 300)
         => text.Length <= max ? text : text[..max] + "…";
+
+    /// <summary>删除临时文件；不存在也算成功，失败不掩盖原始异常。</summary>
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 清理尽力而为
+        }
+    }
+}
+
+/// <summary>
+/// 下载到的配置包字节与 <c>/api/state</c> 里 <c>configs[].sha256</c> 不符（C11 AC3）。
+///
+/// <para>单独成一个异常类型而不是复用 <see cref="ApiException"/>：服务层必须把"坏字节"映射成
+/// <c>FailedChecksum</c>、把"下载失败"映射成 <c>FailedDownload</c> —— 票面里这是两个结局，
+/// 靠状态码猜是猜不准的。文件此刻<b>已被丢弃</b>，异常只负责把期望值/实测值带出来。</para>
+/// </summary>
+public sealed class ConfigPackageChecksumException : Exception
+{
+    public ConfigPackageChecksumException(string expectedSha256, string actualSha256, string message)
+        : base(message)
+    {
+        ExpectedSha256 = expectedSha256;
+        ActualSha256 = actualSha256;
+    }
+
+    /// <summary>服务器声明的 sha256（规范化小写）。</summary>
+    public string ExpectedSha256 { get; }
+
+    /// <summary>实测到的 sha256。</summary>
+    public string ActualSha256 { get; }
 }
