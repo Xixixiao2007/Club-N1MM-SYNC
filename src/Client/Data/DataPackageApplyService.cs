@@ -123,11 +123,13 @@ public sealed class DataPackageApplyService
         if (plan.Count == 0)
         {
             // 数据包却零成员 = 服务端登记不一致（C1 残留风险 2）。什么都不做：不建目录、不动盘。
-            // 结论取 Applied 的口径是"本机与这个包一致"（零成员时本来就是一致的），
-            // 但消息必须说清"清单为空"，别让调用方以为替换发生过。
+            // 结局**不是** Applied（C17 / D23）：IsApplied 的语义是"本机已与该包一致"，而这里磁盘一个字节
+            // 都没写 —— 报 Applied 会让 UI / --check 显示"已是最新"。也**不是** FailedDownload：
+            // 清单与下载都没失败，"失败"的是包里没有成员这件事。
             return Outcome(
-                DataPackageApplyStatus.Applied,
-                $"数据包 {selected.Version} 的成员清单为空：没有文件需要落地，未改动任何文件",
+                DataPackageApplyStatus.RefusedEmptyPackage,
+                $"数据包 {selected.Version} 的成员清单为空：没有文件需要落地，未建目录、未改动任何文件"
+                + "（本次未写入任何字节，不算已应用）",
                 selected, directory.DirectoryPath, [], stopwatch.Elapsed);
         }
 

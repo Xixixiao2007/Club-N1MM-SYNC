@@ -98,6 +98,23 @@ public sealed class DataPackageApplyTests
         Assert.AreEqual(0, Directory.GetFiles(root.Root, "*.part").Length, "临时文件必须被清理");
     }
 
+    // ---------------------------------------------------------------- AC1（C17 / D23）
+
+    [TestMethod]
+    public void AC1_refused_empty_package_is_not_applied_and_stays_distinct_from_applied()
+    {
+        // D23：空包**不是**"已应用"。IsApplied 的语义是"本机已与该包一致"，而空包时磁盘一个字节都没写
+        // —— 照样返回 true 会让 UI / `--check` 显示"已是最新"。这一条把两个结局分开钉住。
+        var applied = new DataPackageApplyOutcome(
+            DataPackageApplyStatus.Applied, "数据包已落地", Guid.NewGuid(), "v2020.03", @"C:\N1MM", [], TimeSpan.Zero);
+        var empty = new DataPackageApplyOutcome(
+            DataPackageApplyStatus.RefusedEmptyPackage, "成员清单为空", Guid.NewGuid(), "v2020.03", @"C:\N1MM", [], TimeSpan.Zero);
+
+        Assert.AreNotEqual(applied.Status, empty.Status, "空包必须有自己的一格，不许复用 Applied（D23）");
+        Assert.IsTrue(applied.IsApplied, "Applied 仍然是『本机与该包一致』");
+        Assert.IsFalse(empty.IsApplied, "空包没有写入任何字节，不能算『已应用』（D23 的唯一理由）");
+    }
+
     // ---------------------------------------------------------------- AC2
 
     [TestMethod]
@@ -247,12 +264,43 @@ public sealed class DataPackageApplyTests
 
         var outcome = await service.ApplyAsync(Package(packageId));
 
-        Assert.AreEqual(DataPackageApplyStatus.Applied, outcome.Status, outcome.Message);
+        Assert.AreEqual(DataPackageApplyStatus.RefusedEmptyPackage, outcome.Status, outcome.Message);
         StringAssert.Contains(outcome.Message, "清单为空", outcome.Message);
+        Assert.IsFalse(outcome.IsApplied, "空清单什么都没碰，所以它不是『已应用』（C17 / D23）");
         Assert.AreEqual(0, outcome.Files.Count);
         Assert.AreEqual(0, files.Mutations.Count, "空清单不该建目录、不该动任何文件");
         Assert.AreEqual(1, server.Requests.Count, "只拉清单，不许下载任何成员");
         Assert.AreEqual(OldMasterScp, File.ReadAllText(layout.MasterScpPath), "落点文件不得被改动");
+    }
+
+    [TestMethod]
+    public async Task AC2_refused_empty_package_creates_no_target_directory()
+    {
+        // AC2 的"不建目标目录"要有**目录本来不存在**的现场才判得出来：上面那条用例的布局里
+        // SupportFiles 是预先建好的，它证明不了"这次没有新建"。所以这里只建 UserDir、不建 SupportFiles。
+        using var root = new ConfigTempRoot();
+        var userDirectory = root.Combine("userdir-no-supportfiles");
+        Directory.CreateDirectory(userDirectory); // 有 UserDir（= 已装），但 SupportFiles 不存在
+        var supportFiles = Path.Combine(userDirectory, N1mmDataFileLanding.SupportFilesFolder);
+        var packageId = Guid.NewGuid();
+
+        using var server = new LoopbackHttpServer(request => request.Target == $"/api/packages/{packageId:D}/files"
+            ? CannedResponse.Ok("[]")
+            : CannedResponse.Status(404, "{\"error\":\"not found\"}"));
+        using var api = new ApiClient(server.BaseAddress, "token-c12");
+
+        var files = new TrackingDataFileSystem { RejectMutations = true };
+        var service = new DataPackageApplyService(api, ConfigLocators.For(userDirectory), files, () => FixedNow);
+
+        var outcome = await service.ApplyAsync(Package(packageId));
+
+        Assert.AreEqual(DataPackageApplyStatus.RefusedEmptyPackage, outcome.Status, outcome.Message);
+        Assert.IsFalse(outcome.IsApplied, "空包不是『已应用』（D23）");
+        Assert.IsFalse(Directory.Exists(supportFiles), "零成员时不得创建落点目录");
+        Assert.AreEqual(0, files.Mutations.Count, "零成员时不得有任何建目录/替换/删除");
+        Assert.AreEqual(1, server.Requests.Count, "只拉清单；零成员时一个成员都不许下载");
+        Assert.AreEqual(0, outcome.Files.Count);
+        StringAssert.Contains(outcome.Message, "清单为空", outcome.Message);
     }
 
     [TestMethod]
@@ -416,18 +464,22 @@ public sealed class DataPackageApplyTests
     {
         // AC7 = AC1–AC6 各有具名用例覆盖（见本文件上方逐节）；这一条把**结局词汇**钉成契约：
         // 改名/删值会红，因为 UI 与 --check 会按这些值分支（与 ConfigApplyStatus 同纪律）。
+        //
+        // C17 / D23：加了 RefusedEmptyPackage（"空包不是已应用"）。这是一次**产品契约变更**，
+        // 不是机械修改 —— 所以这条用例同步更新，且只增加这一个值（既有六个一字未动）。
         var expected = new[]
         {
             "Applied",
             "RefusedNotInstalled",
             "RefusedUnknownFile",
+            "RefusedEmptyPackage",
             "FailedDownload",
             "FailedChecksum",
             "FailedWrite",
         };
 
         CollectionAssert.AreEquivalent(expected, Enum.GetNames<DataPackageApplyStatus>(),
-            "AC2 的五个 + AC3 的拒绝（RefusedUnknownFile）就是全部结局");
+            "AC2 的五个 + AC3 的拒绝（RefusedUnknownFile）+ C17/D23 的空包拒绝（RefusedEmptyPackage）就是全部结局");
     }
 
     // ---------------------------------------------------------------- helpers

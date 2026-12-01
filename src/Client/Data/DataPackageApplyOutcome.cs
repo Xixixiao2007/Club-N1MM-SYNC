@@ -3,11 +3,12 @@ namespace ClubN1MM.Client.Data;
 /// <summary>
 /// 一次"数据包落地"的结局类别（C12 AC2）。
 ///
-/// <para><b>五个来自票面，一个来自 AC3 的拒绝</b>：AC2 列了 <c>Applied</c> / <c>RefusedNotInstalled</c> /
+/// <para><b>五个来自票面，两个来自拒绝</b>：AC2 列了 <c>Applied</c> / <c>RefusedNotInstalled</c> /
 /// <c>FailedDownload</c> / <c>FailedChecksum</c> / <c>FailedWrite</c>；AC3 又要求"未知文件名必须拒绝并报
-/// 「未知数据文件」"，而那五个值里没有一个能承载"名字不合法"（<c>FailedWrite</c> 是写盘失败）。
-/// 于是加 <see cref="RefusedUnknownFile"/>：原有五个一个不少，拒绝单独成形。
-/// 理由与偏离记录见 <c>tickets/C12-client-data-package.md</c> 的「实施口径与理由」补充节第 1 条。</para>
+/// 「未知数据文件」"，而那五个值里没有一个能承载"名字不合法"（<c>FailedWrite</c> 是写盘失败）
+/// → 加 <see cref="RefusedUnknownFile"/>。C17/D23 再要求"清单零成员"单独成形（见
+/// <see cref="RefusedEmptyPackage"/>）→ 七个。原有五个一个不少，拒绝各自成形。
+/// 理由与偏离记录见 <c>tickets/C12-client-data-package.md</c> 与 <c>tickets/C17-empty-data-manifest.md</c>。</para>
 /// </summary>
 public enum DataPackageApplyStatus
 {
@@ -19,6 +20,18 @@ public enum DataPackageApplyStatus
 
     /// <summary>服务端清单里出现了白名单之外的文件名 → 整包拒绝，"未知数据文件"（AC3）。</summary>
     RefusedUnknownFile,
+
+    /// <summary>
+    /// 服务端下发了一个数据包，但它的成员清单是<b>零个</b>（C17 / D23）：本机没建目录、没下载成员、没写盘。
+    ///
+    /// <para><b>为什么不复用 <see cref="Applied"/></b>：<see cref="DataPackageApplyOutcome.IsApplied"/> 的语义是
+    /// "本机已与该包一致" —— 空包时磁盘一个字节都没写，按它分支会让 UI / <c>--check</c> 显示"已是最新"，
+    /// 与事实不符。</para>
+    ///
+    /// <para><b>为什么不叫 <see cref="FailedDownload"/></b>：清单拉取与字节下载都没失败，
+    /// "失败"的是包里没有成员这件事，用下载失败命名会把排查引向错误的层。</para>
+    /// </summary>
+    RefusedEmptyPackage,
 
     /// <summary>拉清单或下载字节失败（HTTP / 网络 / 本地写不进暂存位）。</summary>
     FailedDownload,
@@ -70,8 +83,11 @@ public sealed record DataPackageApplyOutcome(
     TimeSpan Elapsed)
 {
     /// <summary>
-    /// 是否已与服务器下发的数据包一致：每个成员都已生效；清单为空时视为一致（但消息会说清"清单为空"）。
-    /// 注意它说的不是"本次动过磁盘"—— 空清单时不建目录、不动盘，也返回 true。
+    /// 是否已与服务器下发的数据包一致：每个成员都已生效。
+    ///
+    /// <para><b>C17 / D23</b>：零成员<b>不算</b>一致 —— 空包落在
+    /// <see cref="DataPackageApplyStatus.RefusedEmptyPackage"/>，本属性为 <c>false</c>。
+    /// 所以它读作"本次真的让本机与这个包一致了"，而不是"服务器那个包看起来是空的"。</para>
     /// </summary>
     public bool IsApplied => Status == DataPackageApplyStatus.Applied;
 

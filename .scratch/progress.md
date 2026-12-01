@@ -21,12 +21,25 @@
 
 **遗留问题修复批**：`C17 → C18 → C19 → C20 → C21`，**末点 C21**。批内**不逐票推送**，批末一次推 + 核一次 CI。
 
-- 当前位置：**C17 进行中**（会话已交接）；C18–C21 未开工
+- 当前位置：**C17 已收口 → C18 待开工**（C17 由 BATCH-1 第 1 票会话收口）；C19–C21 未开工
 - 推送检查点：最后一次推送 = `f86fe02`（v0.2.0）；`f86fe02` 之后的本地提交**全部待推**
 - **每票收口的定义**：三条命令全绿（强制 `-t:Rebuild`）+ `/code-review` 干净 + 本地 commit
   + 更新 `batch-state.md` 进度行（**命令 + 退出码 + 证据路径**三要素）+ 更新本文件
 - **本批任一会话读到这里就该知道**：C17 完成后 → 自动交接 C18（fresh + `skill=implement` + 定向节）；
   依次类推；**C21 收口 = 批末 → 停，做汇总闸门等 human 确认推送**，不得自行 push
+
+## C17 已收口（BATCH-1 第 1 票，空数据包 → `RefusedEmptyPackage`）
+
+- **病**：`kind=data` 但清单零成员时返回 `Applied` → UI/`--check` 显示"已是最新"，磁盘一个字节没写。**D23**。
+- **改了 3 个源文件**：`DataPackageApplyOutcome.cs`（+第 7 个结局 `RefusedEmptyPackage`）、
+  `DataPackageApplyService.cs`（零成员分支的结局）、`UpdateStepOutcome.cs`（该结局的 `data:` 稳定名
+  `refused-empty-package`，其余六个仍是枚举名）。
+- **既有断言只改 2 条**（逐条点名在证据 §3）：空清单那条的期望结局（AC3 授权）+ AC7 词表加一个名字（D23 明文）。
+- **证据**：`.scratch/evidence/C17.md`；收口命令与退出码：
+  `dotnet build … -t:Rebuild` → 0（0 错 0 警）、`Server.Tests.dll` → 0（**85/0**）、
+  `Client.Tests.dll` → 0（**291/0**，基线 288 → +3）；原始输出 `C17-closure2-*.log`。
+- **变异检验**：M1（撤映射）290/1、M2（空包报 Applied）288/3，红的正是该红的用例。
+- **没做**：C18（`update-check.log` 的 `config=`/`data=`，D24）留给下一会话；本批**仍未 push**。
 
 ## 明天开工第一件事（下一会话照此执行）
 

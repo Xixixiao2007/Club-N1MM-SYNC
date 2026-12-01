@@ -79,14 +79,32 @@ public sealed record ConfigStepOutcome(string Status, string Message, ConfigAppl
 /// <param name="Apply">服务真跑了才有：<see cref="DataPackageApplyOutcome"/> 原样带回。</param>
 public sealed record DataStepOutcome(string Status, string Message, DataPackageApplyOutcome? Apply)
 {
-    /// <summary>是否真的与服务器下发的数据包一致了。</summary>
+    /// <summary>
+    /// 空数据包的稳定名（C17 AC4 / D23）：小写短横线、无空白，可直接塞进 <c>data=…</c> 那种
+    /// <c>key=value</c> 的行里（D24 的行格式要求）。
+    /// </summary>
+    private const string EmptyPackageStatusName = "refused-empty-package";
+
+    /// <summary>是否真的与服务器下发的数据包一致了（空包不是，见 D23）。</summary>
     public bool IsApplied => Apply?.IsApplied ?? false;
 
-    /// <summary>把服务结局原样包一层：状态名取自服务枚举，不重判、不改写文案。</summary>
+    /// <summary>
+    /// 把服务结局原样包一层：状态名取自服务枚举，不重判、不改写文案。
+    ///
+    /// <para><b>唯一的例外</b>是 <see cref="DataPackageApplyStatus.RefusedEmptyPackage"/>（C17 AC4 / D23）：
+    /// 它输出 <see cref="EmptyPackageStatusName"/>。既有六个结局保持枚举名<b>一字不改</b> ——
+    /// "词汇表变更一次只改一条，便于回溯"；这条纪律由 <c>UpdateCycleWiringTests</c> 逐值钉住，
+    /// 所以这里**不用** <c>switch</c> + <c>default</c> 兜底：兜底会让"将来漏改某个结局"悄悄溜过编译。</para>
+    /// </summary>
     public static DataStepOutcome FromService(DataPackageApplyOutcome outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
-        return new DataStepOutcome(outcome.Status.ToString(), outcome.Message, outcome);
+        return new DataStepOutcome(
+            outcome.Status == DataPackageApplyStatus.RefusedEmptyPackage
+                ? EmptyPackageStatusName
+                : outcome.Status.ToString(),
+            outcome.Message,
+            outcome);
     }
 
     /// <summary>服务<b>没有跑</b>：只有原因与一句可读说明。</summary>

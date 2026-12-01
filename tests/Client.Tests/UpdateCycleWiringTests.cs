@@ -361,6 +361,57 @@ public sealed class UpdateCycleWiringTests
         StringAssert.Contains(text, "data: FailedChecksum", text);
     }
 
+    [TestMethod]
+    public async Task AC4_an_empty_data_package_is_reported_as_refused_empty_package()
+    {
+        // C17 / D23：`kind=data` 但清单零成员时，`--check` 的 data: 行必须是一个**固定 ASCII 标识**。
+        // 不许是 `Applied` —— 那会让 UI / 日志显示"已是最新"，而磁盘上一个字节都没写。
+        using var harness = new Harness();
+        using var server = ServerFor(new ServerModel { Config = ConfigRef(), Data = EmptyDataRef() });
+        harness.Enroll(server.BaseAddress, ConfigPackageId);
+
+        var masterBefore = File.ReadAllText(harness.DataLayout.MasterScpPath);
+        var ctyBefore = File.ReadAllText(harness.DataLayout.CtyPath);
+
+        using var cycle = CycleFor(harness, server, _ => Task.FromResult(
+            Install(ProgramInstallStatus.Skipped, ProgramInstallReason.AlreadyAtRecommended)));
+        using var writer = new StringWriter();
+
+        var exit = await UpdateCheckRunner.RunAsync(cycle, writer);
+
+        var text = writer.ToString();
+        Assert.AreEqual(0, exit, "空数据包不得改退出码（退出码只由程序版本结局决定）：" + text);
+
+        var dataLines = text
+            .Split('\n')
+            .Where(line => line.StartsWith("data: ", StringComparison.Ordinal))
+            .ToArray();
+        Assert.AreEqual(1, dataLines.Length, "data: 行必须恰好一条：" + text);
+        Assert.AreEqual(
+            "data: refused-empty-package",
+            dataLines[0].TrimEnd('\r'),
+            "零成员的数据包要有自己的稳定标识，不得写成 Applied：" + text);
+
+        // "没写盘"要证的是**数据这一步**没写盘：配置步照常生效（D21），所以 ini 会变，不能拿它当判据。
+        Assert.AreEqual(masterBefore, File.ReadAllText(harness.DataLayout.MasterScpPath), "空数据包不该动任何落点文件");
+        Assert.AreEqual(ctyBefore, File.ReadAllText(harness.DataLayout.CtyPath), "同上");
+
+        // 词表纪律（"词汇表变更一次一条"）：只给**这一个**新结局换标识，既有六个仍是枚举名。
+        // 这几条同时是"不许顺手改名其它结局"的机械钉子。
+        Assert.AreEqual("Applied", StatusName(DataPackageApplyStatus.Applied));
+        Assert.AreEqual("RefusedNotInstalled", StatusName(DataPackageApplyStatus.RefusedNotInstalled));
+        Assert.AreEqual("RefusedUnknownFile", StatusName(DataPackageApplyStatus.RefusedUnknownFile));
+        Assert.AreEqual("FailedDownload", StatusName(DataPackageApplyStatus.FailedDownload));
+        Assert.AreEqual("FailedChecksum", StatusName(DataPackageApplyStatus.FailedChecksum));
+        Assert.AreEqual("FailedWrite", StatusName(DataPackageApplyStatus.FailedWrite));
+
+        // D24 要把 config= / data= 塞进同一行，所以值域里不许有空白
+        var emptyName = StatusName(DataPackageApplyStatus.RefusedEmptyPackage);
+        Assert.AreEqual("refused-empty-package", emptyName, "AC4 建议的固定标识");
+        Assert.IsFalse(emptyName.Any(char.IsWhiteSpace), "稳定标识里不得出现空格（D24 的行格式要求）");
+        Assert.IsFalse(StepFor(DataPackageApplyStatus.RefusedEmptyPackage).IsApplied, "步骤层同样不是『已应用』");
+    }
+
     // ---------------------------------------------------------------- AC5
 
     [TestMethod]
@@ -505,6 +556,22 @@ public sealed class UpdateCycleWiringTests
                 new PackageFileInfo("MASTER.SCP", Sha(NewMasterScp)),
                 new PackageFileInfo("wl_cty.dat", Sha(NewCty)),
             ]);
+
+    /// <summary>服务器下发的数据包**存在但零成员**（C17：服务端登记不一致的那种包）。</summary>
+    private static DataPackageRef EmptyDataRef()
+        => new(
+            DataPackageId,
+            "v2020.03-empty",
+            "<unit-digest-not-used-by-the-service>",
+            Size: 0,
+            Files: []);
+
+    /// <summary>把服务结局包成步骤结局（AC4 的稳定名就在这一步生成）。</summary>
+    private static DataStepOutcome StepFor(DataPackageApplyStatus status)
+        => DataStepOutcome.FromService(new DataPackageApplyOutcome(
+            status, "测试：只关心稳定名", DataPackageId, "v2020.03", @"C:\N1MM", [], TimeSpan.Zero));
+
+    private static string StatusName(DataPackageApplyStatus status) => StepFor(status).Status;
 
     private static string Sha(string text) => TestPackages.Sha256(Encoding.UTF8.GetBytes(text));
 
