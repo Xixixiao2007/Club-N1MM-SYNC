@@ -10,7 +10,7 @@
     <Deterministic>true</Deterministic>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- 发布版本号（C10）。个别工程会故意覆盖它：tests/Client.Tests 需要真实的 1.0.10715 版本资源。 -->
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
   </PropertyGroup>
 
 </Project>

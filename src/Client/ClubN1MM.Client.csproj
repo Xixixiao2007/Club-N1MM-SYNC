@@ -15,7 +15,7 @@
     <AssemblyName>ClubN1MM.Client</AssemblyName>
     <IsPackable>false</IsPackable>
     <!-- AC2 的 FileVersion 真测需要版本资源；同时让第一次官方版与包内版本可比 -->
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
   </PropertyGroup>
 
   <!--
